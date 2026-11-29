@@ -2,6 +2,8 @@ package com.discounthunter.android.data.wishlist
 
 import com.discounthunter.android.core.model.StoreId
 import com.discounthunter.android.core.model.WishlistEntry
+import com.discounthunter.android.core.text.TextTools
+import com.discounthunter.android.core.text.TitleKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -187,6 +189,69 @@ class WishlistKeyTest {
         assertEquals(titleKeyFor("Baldur's Gate 3"), titleKeyFor("Baldur's Gate 3 Remastered Deluxe"))
     }
 
+    // ------------------------------------------------------------ same-game identity
+
+    @Test
+    fun `two durable ids never cross match on a colliding title`() {
+        // The two store titles squash to the same 20-character key. That key is too weak to decide
+        // identity once both sides already publish their own store id.
+        val a = entry("Star Wars Battlefront 2", appId = 111)
+        val b = entry("Star Wars Battlefront II", appId = 222)
+
+        assertEquals(titleKeyFor("Star Wars Battlefront 2"), titleKeyFor("Star Wars Battlefront II"))
+        assertTrue(a.titleKey.length >= WishlistRepository.DISTINCTIVE_LENGTH)
+        assertFalse(representsSame(a, b.key, b.titleKey))
+        assertFalse(representsSame(b, a.key, a.titleKey))
+        assertTrue(representsSame(a, a.key, a.titleKey))
+    }
+
+    @Test
+    fun `a title only key still falls back to a distinctive title`() {
+        val title = "Elden Ring Shadow of the Erdtree"
+        val durable = entry(title, appId = 1245620)
+        val titleOnly = durable.copy(key = "t${titleKeyFor(title)}", store = StoreId.GOG, appId = null)
+
+        assertTrue(representsSame(durable, titleOnly.key, titleOnly.titleKey))
+        assertTrue(representsSame(titleOnly, durable.key, durable.titleKey))
+    }
+
+    @Test
+    fun `id-less entries still need a distinctive title`() {
+        // With no id on either side the length guard is the only protection left. A blank key is
+        // what sends matching through the title path; an identical title-only key matches exactly.
+        val short = entry("Hades", appId = null)
+        val distinctive = entry("Elden Ring Shadow of the Erdtree", appId = null)
+
+        assertTrue(short.key.startsWith("t"))
+        assertFalse(representsSame(short, "", short.titleKey))
+        assertTrue(representsSame(distinctive, "", distinctive.titleKey))
+    }
+
+    @Test
+    fun `a durable save and an id-less query agree on short titles`() {
+        // matches() always rejects a short title; representsSame used to allow it whenever one
+        // side had a durable id. A row and its star must agree, so both directions reject it.
+        val durable = entry("Hades", appId = 1245620)
+        val idLess = durable.copy(key = "t${titleKeyFor("Hades")}", appId = null)
+
+        assertFalse(representsSame(durable, idLess.key, idLess.titleKey))
+        assertFalse(representsSame(idLess, durable.key, durable.titleKey))
+    }
+
+    @Test
+    fun `an all caps word made of roman letters is not folded`() {
+        // "MIX" is technically 1009, but as a title it is the word "mix". Folding it used to make
+        // the uppercase and mixed-case spellings of one game produce different title keys.
+        assertEquals(listOf("mix"), TextTools.coreWords("MIX"))
+        assertEquals(listOf("civil"), TextTools.coreWords("CIVIL"))
+        assertEquals("mix", TitleKey.normalize("MIX"))
+        assertEquals(TitleKey.normalize("Mix"), TitleKey.normalize("MIX"))
+        // Genuine sequence numerals still fold.
+        assertEquals(listOf("resident", "evil", "4"), TextTools.coreWords("Resident Evil IV"))
+        assertEquals(listOf("resident", "evil", "9"), TextTools.coreWords("Resident Evil IX"))
+        assertEquals(listOf("resident", "evil", "14"), TextTools.coreWords("Resident Evil XIV"))
+    }
+
     // ---------------------------------------------------------------- slugs from URLs
 
     @Test
@@ -202,6 +267,16 @@ class WishlistKeyTest {
         assertEquals(
             "",
             com.discounthunter.android.core.text.TitleKey.slugFromUrl("https://example.com/file.html"),
+        )
+    }
+
+    @Test
+    fun `a trailing slash and a query string do not hide the slug`() {
+        assertEquals(
+            "jotun",
+            com.discounthunter.android.core.text.TitleKey.slugFromUrl(
+                "https://store.epicgames.com/en-US/p/jotun/?utm_source=deal",
+            ),
         )
     }
 

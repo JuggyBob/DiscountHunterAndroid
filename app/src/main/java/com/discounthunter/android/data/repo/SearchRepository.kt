@@ -59,7 +59,7 @@ class SearchRepository(
         return supervisorScope {
             val steamDeferred = async { attempt { steam.search(term, country) } }
             val gogDeferred = async { attempt { gog.search(term) } }
-            val epicDeferred = async { attempt { epic.fetchFreeGames() } }
+            val epicDeferred = async { attempt { epic.fetchFreeGames(country) } }
 
             val steamOutcome = steamDeferred.await()
             val gogOutcome = gogDeferred.await()
@@ -131,6 +131,9 @@ class SearchRepository(
                 thumbUrl = hit.tinyImage.ifBlank { hit.capsuleImage },
                 steamAppId = hit.identity.id.toIntOrNull(),
                 steamPrice = hit.price,
+                // The row carries the code Steam actually quoted (or the region label the service
+                // was given). It must survive the merge so a losing GOG code cannot relabel it.
+                steamCurrencyCode = hit.currencyCode,
             )
         }
 
@@ -142,6 +145,8 @@ class SearchRepository(
                     gogSlug = product.identity.id,
                     gogPrice = product.price,
                     thumbUrl = existing.thumbUrl.ifBlank { product.thumbUrl },
+                    // Carry the store's own code so the UI never prints a borrowed symbol.
+                    gogCurrencyCode = product.currencyCode,
                 )
             } else {
                 rows += SearchResult(
@@ -149,6 +154,7 @@ class SearchRepository(
                     thumbUrl = product.thumbUrl,
                     gogSlug = product.identity.id,
                     gogPrice = product.price,
+                    gogCurrencyCode = product.currencyCode,
                     // Flagged when the catalogue returned something the matcher could not vouch for;
                     // such rows are dropped unless nothing better survives.
                     isApproximate = !TitleMatcher.isSameGame(term, product.title),
@@ -188,10 +194,11 @@ class SearchRepository(
 
         return TitleMatcher.rankBy(term, candidates) { it.title }
             .sortedWith(
-                // Rows with an identity and a price first, then free, then cheapest.
+                // Rows with an identity and a price first, then free, then cheapest. A missing
+                // price is null (not 0) and always sorts last.
                 compareBy<SearchResult> { if (it.hasAnyStore && it.hasPrice) 0 else 1 }
                     .thenBy { if (it.isFree) 0 else 1 }
-                    .thenBy { it.cheapestPrice }
+                    .thenBy { it.cheapestPrice ?: Double.MAX_VALUE }
                     .thenBy { it.title },
             )
             // One row per game. Two rows sharing a key is not a cosmetic problem: the search list is

@@ -12,6 +12,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.Locale
 
 /**
  * Cache identity and expiry.
@@ -232,5 +233,34 @@ class CacheIsolationTest {
             rejected = true
         }
         assertTrue("a key with a blank part must be rejected", rejected)
+    }
+
+    @Test
+    fun `case folding in keys is locale independent`() {
+        // Default-locale folding turned "I" into a dotless "ı" on a Turkish device, giving the
+        // same search two different cache entries purely because of the device language.
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale("tr", "TR"))
+            assertEquals(CacheKeys.steamSearch("i", "US").digest, CacheKeys.steamSearch("I", "US").digest)
+            assertEquals(CacheKeys.gogPage("istanbul").digest, CacheKeys.gogPage("ISTANBUL").digest)
+        } finally {
+            Locale.setDefault(original)
+        }
+    }
+
+    @Test
+    fun `digests do not change with the device language`() {
+        // The hex formatting must be Locale.US too: locales with a different zero digit would
+        // otherwise rename every cache file when the language changes.
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.US)
+            val us = CacheKeys.steamAppDetails(1245620, "DE").digest
+            Locale.setDefault(Locale("ar", "EG"))
+            assertEquals(us, CacheKeys.steamAppDetails(1245620, "DE").digest)
+        } finally {
+            Locale.setDefault(original)
+        }
     }
 }

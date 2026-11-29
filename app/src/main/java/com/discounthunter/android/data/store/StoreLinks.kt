@@ -70,6 +70,12 @@ class StoreLinks(
      *
      * A single cheap `resolveActivity` per store, cached for the process; the result is also what
      * the Settings screen shows as "app detected".
+     *
+     * From API 30 onwards package visibility is filtered: without a `<queries>` entry for these
+     * VIEW schemes and the stores' https hosts, `resolveActivity` always answers null even when
+     * the store app is installed. The matching entries live in `AndroidManifest.xml`; they are
+     * deliberately limited to the two launcher schemes and the three store hosts this class uses,
+     * rather than declaring broad package visibility.
      */
     private fun probeScheme(store: StoreId): String? = synchronized(schemeCache) {
         if (schemeCache.containsKey(store)) return schemeCache[store]

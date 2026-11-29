@@ -2,6 +2,7 @@ package com.discounthunter.android.ui.navigation
 
 import android.net.Uri
 import com.discounthunter.android.core.model.GameIdentity
+import java.util.Locale
 
 /**
  * The navigation graph.
@@ -19,17 +20,47 @@ object Destinations {
     const val DEALS = "deals"
     const val SEARCH = "search"
     const val WISHLIST = "wishlist"
+
+    /**
+     * The Settings bottom tab is a *nested graph* rather than one screen: its route is the parent,
+     * and the landing page plus the six sections are its children. That keeps the tab selected (and
+     * the bottom bar visible) while the user is inside any section.
+     */
     const val SETTINGS = "settings"
+    const val SETTINGS_HOME = "settings_home"
+    const val SETTINGS_APPEARANCE = "settings_appearance"
+    const val SETTINGS_PREFERENCES = "settings_preferences"
+    const val SETTINGS_DATA = "settings_data"
+    const val SETTINGS_DIAGNOSTICS = "settings_diagnostics"
+    const val SETTINGS_ABOUT = "settings_about"
+    const val SETTINGS_SUPPORT = "settings_support"
+
+    /** Every route inside the Settings graph, landing page included. */
+    val settingsRoutes: List<String> = listOf(
+        SETTINGS,
+        SETTINGS_HOME,
+        SETTINGS_APPEARANCE,
+        SETTINGS_PREFERENCES,
+        SETTINGS_DATA,
+        SETTINGS_DIAGNOSTICS,
+        SETTINGS_ABOUT,
+        SETTINGS_SUPPORT,
+    )
 
     const val DETAIL_ROUTE = "detail/{store}/{id}?title={title}&thumb={thumb}&origin={origin}"
 
-    /** Builds a detail route for [identity]. */
+    /**
+     * Builds a detail route for [identity].
+     *
+     * The store segment is lowercased with `Locale.ROOT` so locale casing rules (Turkish `I` becoming
+     * a dotless `ı`, for one) cannot change a route that has to round-trip exactly.
+     */
     fun detailRoute(
         identity: GameIdentity,
         title: String,
         thumbUrl: String = "",
         originUrl: String = "",
-    ): String = "detail/${identity.store.name.lowercase()}/${Uri.encode(identity.id)}" +
+    ): String = "detail/${identity.store.name.lowercase(Locale.ROOT)}/${Uri.encode(identity.id)}" +
         "?title=${Uri.encode(title)}" +
         "&thumb=${Uri.encode(thumbUrl)}" +
         "&origin=${Uri.encode(originUrl)}"

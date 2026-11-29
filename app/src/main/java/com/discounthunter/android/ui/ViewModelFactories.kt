@@ -29,12 +29,20 @@ object ViewModelFactories {
                 container().settings,
                 container().wishlist,
                 container().fxRates,
+                container().region,
             )
         }
     }
 
     val search: ViewModelProvider.Factory = viewModelFactory {
-        initializer { SearchViewModel(container().search, container().settings, container().wishlist) }
+        initializer {
+            SearchViewModel(
+                container().search,
+                container().settings,
+                container().wishlist,
+                container().region,
+            )
+        }
     }
 
     val detail: ViewModelProvider.Factory = viewModelFactory {
@@ -47,6 +55,7 @@ object ViewModelFactories {
                 // The shared instance, not a fresh one: three screens converting the same price
                 // with three different rate fetches would eventually disagree with each other.
                 container().fxRates,
+                container().region,
             )
         }
     }
@@ -55,7 +64,11 @@ object ViewModelFactories {
         initializer {
             WishlistViewModel(
                 container().wishlist,
-                container().settings,
+                // Its own feed, not the Deals tab's filtered/paginated list.
+                container().deals,
+                container().region,
+                // Price-only detail lookups for saved games that do not appear in that feed.
+                container().gameDetail,
                 container().fxRates,
             )
         }

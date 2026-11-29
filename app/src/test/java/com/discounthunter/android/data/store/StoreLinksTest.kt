@@ -64,6 +64,25 @@ class StoreLinksTest {
         assertNull(StoreLinks.deepLinkFor(StoreId.STEAM, ""))
     }
 
+    @Test
+    fun `a lookalike host is not treated as a store page`() {
+        // Substring host matching used to accept all of these and build a deep link into the
+        // store app for a page the store never published.
+        assertNull(StoreLinks.deepLinkFor(StoreId.STEAM, "https://store.steampowered.com.evil.example/app/1245620/"))
+        assertNull(StoreLinks.deepLinkFor(StoreId.GOG, "https://www.gog.com.evil.example/en/game/elden_ring"))
+        assertNull(StoreLinks.deepLinkFor(StoreId.EPIC, "https://store.epicgames.com.evil.example/en-US/p/jotun"))
+    }
+
+    @Test
+    fun `a store path in a query string is not treated as a store page`() {
+        assertNull(
+            StoreLinks.deepLinkFor(
+                StoreId.STEAM,
+                "https://evil.example/?next=https://store.steampowered.com/app/1245620/",
+            ),
+        )
+    }
+
     // ---------------------------------------------------------------- hand-off
 
     @Test

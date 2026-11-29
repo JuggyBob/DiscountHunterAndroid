@@ -2,12 +2,20 @@
 <!--
     Backup rules (Android 11 and below).
 
-    Settings and the wishlist live in the DataStore file and are worth backing up. Everything else is
-    either re-downloadable or, in the case of cached store pages, already excluded by living in
-    cacheDir - which the platform never backs up - so there is nothing further to exclude here.
-    Including datastore/ alone would also drop the snapshots, which are browsable history.
+    The application sets allowBackup="false": the settings DataStore holds linked account names and
+    recent searches alongside ordinary preferences, and a single file cannot be excluded per key.
+    Copying that file to cloud storage or a new device would copy the account names and search
+    history. Nothing in the app needs a restored copy to work — settings and the wishlist are
+    recreated through normal use — so the safe default is no backup at all.
+
+    These exclusions are kept as a second line of defence if allowBackup is ever turned back on:
+    the datastore (accounts, recent searches, wishlist), the alert records and every shared
+    preference (install outcomes, alarm times) stay on the device. Diagnostics logs are written to
+    cache/exports, which the platform never includes in a backup.
 -->
 <full-backup-content>
-    <include domain="file" path="datastore/" />
-    <include domain="sharedpref" path="." />
+    <exclude domain="file" path="datastore/" />
+    <exclude domain="file" path="alerts/" />
+    <exclude domain="file" path="snapshots/" />
+    <exclude domain="sharedpref" path="." />
 </full-backup-content>

@@ -6,6 +6,7 @@ import com.discounthunter.android.core.model.Deal
 import com.discounthunter.android.core.model.DealFilter
 import com.discounthunter.android.core.model.DiscountFilter
 import com.discounthunter.android.core.model.FxRates
+import com.discounthunter.android.core.model.GameIdentity
 import com.discounthunter.android.core.model.GameReference
 import com.discounthunter.android.core.model.SortOrder
 import com.discounthunter.android.core.model.StoreId
@@ -13,6 +14,7 @@ import com.discounthunter.android.core.model.WishlistEntry
 import com.discounthunter.android.diagnostics.AppLog
 import com.discounthunter.android.data.repo.DealRepository
 import com.discounthunter.android.data.settings.AppSettings
+import com.discounthunter.android.data.settings.DeviceRegion
 import com.discounthunter.android.data.settings.SettingsRepository
 import com.discounthunter.android.data.wishlist.WishlistRepository
 import kotlinx.coroutines.CancellationException
@@ -40,6 +42,8 @@ data class DayChip(
 /** Everything the deals screen renders. */
 data class DealsUiState(
     val days: List<DayChip> = emptyList(),
+    /** The single "now" snapshot used for both the strip and [isToday] (no midnight split). */
+    val today: LocalDate = LocalDate.now(),
     val selectedDate: LocalDate = LocalDate.now(),
     val deals: List<Deal> = emptyList(),
     val totalMatching: Int = 0,
@@ -56,19 +60,22 @@ data class DealsUiState(
     val titleQuery: String = "",
     val shownCount: Int = 0,
     val currencySymbol: String = "$",
-    /** The chosen currency as an ISO code, for conversion rather than relabelling. */
+    /** The device region's currency code. A display hint; store prices are never converted. */
     val currencyCode: String = "USD",
     /** Today's rates; null until loaded. Shared app-wide via the container. */
     val fxRates: FxRates? = null,
     val wishlistCount: Int = 0,
+    /** True only when a *discounted or free* game in the loaded feed is on the wishlist. */
     val savedOnSale: Boolean = false,
 ) {
     val canLoadMore: Boolean get() = shownCount < totalMatching
 
     val isFiltered: Boolean
-        get() = titleQuery.isNotBlank() || discountFilter != DiscountFilter.ALL
+        get() = titleQuery.isNotBlank() ||
+            discountFilter != DiscountFilter.ALL ||
+            enabledStores != StoreId.MAJOR.toSet()
 
-    val isToday: Boolean get() = selectedDate == LocalDate.now()
+    val isToday: Boolean get() = selectedDate == today
 
     /** The line under the app bar: how many deals matched, and where they came from. */
     val summary: String
@@ -106,6 +113,13 @@ class DealsViewModel(
     private val wishlistRepository: WishlistRepository,
     /** Shared app-wide so the feed and the detail page convert one price identically. */
     private val fxRates: FxRates? = null,
+    /** The process-wide region derived from the device locale; never a user setting. */
+    private val region: DeviceRegion = DeviceRegion.from("US"),
+    /**
+     * Injectable "today" so tests can pin one date for the VM and their assertions. Production uses
+     * the wall clock; everything date-related in this ViewModel goes through it.
+     */
+    private val clock: () -> LocalDate = { LocalDate.now() },
 ) : ViewModel() {
 
     private companion object {
@@ -115,7 +129,7 @@ class DealsViewModel(
         const val STATE_TIMEOUT_MILLIS = 5_000L
     }
 
-    private val selectedDate = MutableStateFlow(LocalDate.now())
+    private val selectedDate = MutableStateFlow(clock())
     private val filters = MutableStateFlow(Filters())
     private val rawDeals = MutableStateFlow<List<Deal>>(emptyList())
     private val loadState = MutableStateFlow(LoadState())
@@ -123,7 +137,8 @@ class DealsViewModel(
     private val giveawayDays = MutableStateFlow<Set<LocalDate>>(emptySet())
 
     private var loadJob: Job? = null
-    private var settings: AppSettings = AppSettings()
+    /** Date whose feed (if any) is currently in [rawDeals]; used to drop stale rows on a date switch. */
+    private var lastLoadedDate: LocalDate? = null
 
     private data class Filters(
         val enabledStores: Set<StoreId> = StoreId.MAJOR.toSet(),
@@ -158,7 +173,11 @@ class DealsViewModel(
             rawCount = deals.size,
             shown = shown,
             wishlistSize = wishlist.size,
-            savedOnSale = deals.any { wishlistRepository.matches(it.wishlistKey, it.titleKey) },
+            // "On sale" excludes a full-price row: saving a game at its normal price is not a sale.
+            savedOnSale = deals.any { deal ->
+                (deal.isFree || deal.savingsPercent > 0.0) &&
+                    wishlistRepository.matches(deal.wishlistKey, deal.titleKey)
+            },
             settings = currentSettings,
         )
     }
@@ -189,8 +208,11 @@ class DealsViewModel(
     )
 
     val uiState: StateFlow<DealsUiState> = combine(content, chrome) { body, chromeState ->
+        // One snapshot per emission: the strip and `isToday` must never disagree at midnight.
+        val today = clock()
         DealsUiState(
-            days = buildDayStrip(chromeState.date, chromeState.markedDays),
+            today = today,
+            days = buildDayStrip(chromeState.date, chromeState.markedDays, today),
             selectedDate = chromeState.date,
             deals = body.filtered.take(body.shown),
             totalMatching = body.filtered.size,
@@ -204,8 +226,8 @@ class DealsViewModel(
             sortOrder = chromeState.filters.sort,
             titleQuery = chromeState.filters.titleQuery,
             shownCount = body.shown.coerceAtMost(body.filtered.size),
-            currencySymbol = body.settings.currencySymbol,
-            currencyCode = body.settings.currency.code,
+            currencySymbol = region.symbol,
+            currencyCode = region.currencyCode,
             fxRates = fxRates,
             wishlistCount = body.wishlistSize,
             savedOnSale = body.savedOnSale,
@@ -213,31 +235,30 @@ class DealsViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STATE_TIMEOUT_MILLIS),
-        initialValue = DealsUiState(),
+        initialValue = DealsUiState(
+            today = selectedDate.value,
+            selectedDate = selectedDate.value,
+        ),
     )
+
+    /** The last store selection this ViewModel wrote (or adopted); settings echoes are ignored. */
+    private var lastWrittenStores: Set<StoreId> = StoreId.MAJOR.toSet()
 
     init {
         settingsRepository.settings
             .onEach { current ->
-                val regionChanged = current.steamCountry != settings.steamCountry
-                settings = current
-                // Only adopt the stored store selection while the user has not overridden it on
-                // screen; their explicit choice must not be undone by a settings write.
-                if (!storeOverrideActive) {
-                    filters.value = filters.value.copy(enabledStores = current.enabledStores)
-                }
-                // Changing currency changes the Steam region, and every price in the feed comes from
-                // that region. Without a reload the list kept showing the old currency's figures,
-                // and for a past day it kept showing them out of the stored snapshot too — which is
-                // why pulling to refresh did not appear to help either.
-                if (regionChanged) load()
+                // Converged-value check: ignore only the echo of the value we last wrote ourselves,
+                // and adopt a genuine change made on the Settings screen. A permanent "override
+                // active" flag used to freeze Deals at the first toggle forever.
+                val incoming = current.enabledStores
+                if (incoming == lastWrittenStores) return@onEach
+                lastWrittenStores = incoming
+                filters.value = filters.value.copy(enabledStores = incoming)
             }
             .launchIn(viewModelScope)
 
         load()
     }
-
-    private var storeOverrideActive = false
 
     // ------------------------------------------------------------------ actions
 
@@ -252,7 +273,7 @@ class DealsViewModel(
         load()
     }
 
-    fun goToToday() = selectDate(LocalDate.now())
+    fun goToToday() = selectDate(clock())
 
     fun shiftDays(days: Long) {
         val target = selectedDate.value.plusDays(days)
@@ -261,8 +282,14 @@ class DealsViewModel(
 
     fun toggleStore(store: StoreId) {
         val current = filters.value.enabledStores
-        val next = if (store in current) current - store else current + store
-        storeOverrideActive = true
+        // Keep one store selected, matching the Settings screen (which also refuses to persist an
+        // empty selection). Otherwise memory would say "no stores" while disk says MAJOR.
+        val next = when {
+            store !in current -> current + store
+            current.size == 1 -> return
+            else -> current - store
+        }
+        lastWrittenStores = next
         filters.value = filters.value.copy(enabledStores = next)
         resetPaging()
         viewModelScope.launch { settingsRepository.setEnabledStores(next) }
@@ -305,10 +332,13 @@ class DealsViewModel(
      * The reference used to open a deal's detail page.
      *
      * Built from the store-native id, not the display title, so the detail screen always knows
-     * *which* game it is about.
+     * *which* game it is about. A few feeds publish no id: those still get a usable reference from
+     * the store URL, then the stable deal id, so a tap is never a no-op.
      */
     fun referenceFor(deal: Deal): GameReference? {
-        val identity = deal.identity ?: return null
+        val identity = deal.identity?.takeIf { it.isUsable }
+            ?: GameIdentity.fromUrl(deal.storeUrl)
+            ?: GameIdentity(deal.store, deal.id.ifBlank { deal.titleKey })
         return GameReference(
             identity = identity,
             title = deal.title,
@@ -324,13 +354,19 @@ class DealsViewModel(
     private fun load() {
         // One load at a time: a superseded load is cancelled, never raced against the new one.
         loadJob?.cancel()
-        loadJob = viewModelScope.launch {
-            val date = selectedDate.value
-            val today = LocalDate.now()
-            val current = settings
+        val date = selectedDate.value
+        if (date != lastLoadedDate) {
+            // Never show yesterday's cards under today's date: drop the old feed before loading.
+            rawDeals.value = emptyList()
+            lastLoadedDate = date
+        }
+        // Update the chrome synchronously too: no frame should show the old date's notice/snapshot
+        // badge alongside the newly cleared feed.
+        loadState.value = LoadState(inProgress = true)
+        shownCount.value = PAGE_SIZE
 
-            loadState.value = LoadState(inProgress = true)
-            shownCount.value = PAGE_SIZE
+        loadJob = viewModelScope.launch {
+            val today = clock()
 
             try {
                 when {
@@ -339,7 +375,7 @@ class DealsViewModel(
 
                     // A past day: prefer the stored snapshot so history stays browsable.
                     date.isBefore(today) -> {
-                        val snapshot = repository.loadSnapshot(date, settings.steamCountry)
+                        val snapshot = repository.loadSnapshot(date, region.country)
                         if (snapshot != null) {
                             rawDeals.value = snapshot
                             loadState.value = LoadState(
@@ -347,16 +383,16 @@ class DealsViewModel(
                                 notice = "Showing the snapshot saved for $date. Live deals refresh daily.",
                             )
                         } else {
-                            loadLive(date, today, current, missingSnapshotFor = date)
+                            loadLive(date, today, missingSnapshotFor = date)
                         }
                     }
 
-                    else -> loadLive(date, today, current, missingSnapshotFor = null)
+                    else -> loadLive(date, today, missingSnapshotFor = null)
                 }
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
-                AppLog.e("Deals load failed for $date in region ${settings.steamCountry}", error)
+                AppLog.e("Deals load failed for $date in region ${region.country}", error)
                 rawDeals.value = emptyList()
                 loadState.value = LoadState(
                     error = "Could not load deals (${error.message ?: "unknown error"}). " +
@@ -367,7 +403,7 @@ class DealsViewModel(
     }
 
     private suspend fun loadFuture(date: LocalDate) {
-        val deals = repository.giveawaysForDate(date)
+        val deals = repository.giveawaysForDate(date, region.country)
         rawDeals.value = deals
         loadState.value = LoadState(
             notice = if (deals.isEmpty()) {
@@ -382,13 +418,14 @@ class DealsViewModel(
     private suspend fun loadLive(
         date: LocalDate,
         today: LocalDate,
-        current: AppSettings,
         missingSnapshotFor: LocalDate?,
     ) {
-        val feed = repository.refreshFeed(
-            country = current.steamCountry,
-            limit = current.dealLimit,
-            stores = filters.value.enabledStores,
+        // The full feed is deliberately independent of the store toggles and of the display-only
+        // dealLimit preference. Filtering happens client-side in `content`, so toggling a store
+        // back on is instant and a deep-ranked wishlisted deal is never truncated away.
+        val feed = repository.refreshAllDeals(
+            country = region.country,
+            stores = StoreId.MAJOR.toSet(),
         )
 
         rawDeals.value = feed.deals
@@ -405,34 +442,43 @@ class DealsViewModel(
         )
 
         if (date == today && feed.deals.isNotEmpty()) {
-            repository.saveSnapshot(date, feed.deals, settings.steamCountry)
+            repository.saveSnapshot(date, feed.deals, region.country)
+        }
+        if (date == today) refreshGiveawayDays(today)
+    }
+
+    /**
+     * Calendar markers come from Epic's schedule, not from the deals feed: an empty feed (all stores
+     * down) still has giveaway days worth showing. Cancellation is rethrown so a superseded load
+     * unwinds; only genuine marker failures are swallowed.
+     */
+    private suspend fun refreshGiveawayDays(today: LocalDate) {
+        try {
+            giveawayDays.value = repository.giveawayDays(
+                from = today.minusDays(PAST_DAYS),
+                to = today.plusDays(FUTURE_DAYS),
+                country = region.country,
+                zone = ZoneId.systemDefault(),
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
             // Calendar markers are cosmetic; a failure here must never disturb the feed.
-            // `runCatching` swallows `CancellationException` along with real failures, so a
-            // superseded load would keep running instead of unwinding — which is exactly the
-            // invariant this ViewModel documents. Only genuine errors are caught.
-            try {
-                giveawayDays.value = repository.giveawayDays(
-                    from = today.minusDays(PAST_DAYS),
-                    to = today.plusDays(FUTURE_DAYS),
-                    zone = ZoneId.systemDefault(),
-                )
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                // Calendar markers are cosmetic; a failure here must never disturb the feed.
-            }
         }
     }
 
     // ------------------------------------------------------------------ strip
 
     private fun stripRange(): ClosedRange<LocalDate> {
-        val today = LocalDate.now()
+        val today = clock()
         return today.minusDays(PAST_DAYS)..today.plusDays(FUTURE_DAYS)
     }
 
-    private fun buildDayStrip(selected: LocalDate, marked: Set<LocalDate>): List<DayChip> {
-        val today = LocalDate.now()
+    private fun buildDayStrip(
+        selected: LocalDate,
+        marked: Set<LocalDate>,
+        today: LocalDate,
+    ): List<DayChip> {
         val start = today.minusDays(PAST_DAYS)
         val total = (PAST_DAYS + FUTURE_DAYS + 1).toInt()
         return (0 until total).map { offset ->

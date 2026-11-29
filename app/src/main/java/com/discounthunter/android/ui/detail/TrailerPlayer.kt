@@ -127,14 +127,26 @@ fun rememberTrailerPlayer(
     return player
 }
 
-/** The video surface itself, sized by [modifier]. */
+/**
+ * The video surface itself, sized by [modifier].
+ *
+ * One [ExoPlayer] may only be bound to one [PlayerView] at a time. The inline card and the
+ * full-screen overlay share the same player, so [active] decides which surface currently owns it;
+ * the other view still exists (no layout jump) but holds `null`. Detaching on disposal is what stops
+ * a collapsed overlay from leaving the player bound to a surface that is being destroyed — the
+ * surface that survives reattaches the player through [update].
+ */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-private fun PlayerSurface(player: ExoPlayer, modifier: Modifier = Modifier) {
+private fun PlayerSurface(
+    player: ExoPlayer,
+    active: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
     AndroidView(
         factory = { viewContext ->
             PlayerView(viewContext).apply {
-                this.player = player
+                this.player = if (active) player else null
                 useController = true
                 setShowNextButton(false)
                 setShowPreviousButton(false)
@@ -142,7 +154,9 @@ private fun PlayerSurface(player: ExoPlayer, modifier: Modifier = Modifier) {
             }
         },
         modifier = modifier,
-        update = { it.player = player },
+        // Binding/unbinding on every update (including when `active` flips) keeps the player
+        // off surfaces that are being disposed, without relying on a newer AndroidView API.
+        update = { view -> view.player = if (active) player else null },
     )
 }
 
@@ -189,6 +203,7 @@ fun TrailerPlayerCard(
     trailer: Trailer,
     onExpand: () -> Unit,
     onOpenExternally: (String) -> Unit,
+    active: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -205,7 +220,11 @@ fun TrailerPlayerCard(
                 .background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
-            PlayerSurface(player = player, modifier = Modifier.fillMaxSize())
+            PlayerSurface(
+                player = player,
+                active = active,
+                modifier = Modifier.fillMaxSize(),
+            )
 
             val buffering by rememberBuffering(player)
             if (buffering) {
@@ -387,7 +406,11 @@ fun ScreenshotViewer(
                 NetworkArtwork(
                     // The full-resolution URL, with the tile URL as a fallback.
                     candidates = listOf(shot.fullUrl, shot.thumbUrl),
-                    contentDescription = "Screenshot ${page + 1} of ${screenshots.size}",
+                    contentDescription = stringResource(
+                        R.string.detail_screenshot_of,
+                        page + 1,
+                        screenshots.size,
+                    ),
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),

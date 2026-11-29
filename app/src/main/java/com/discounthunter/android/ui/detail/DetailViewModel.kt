@@ -19,6 +19,7 @@ import com.discounthunter.android.data.cache.SnapshotStore
 import com.discounthunter.android.data.repo.GameDetailRepository
 import com.discounthunter.android.diagnostics.AppLog
 import com.discounthunter.android.data.settings.AppSettings
+import com.discounthunter.android.data.settings.DeviceRegion
 import com.discounthunter.android.data.settings.SettingsRepository
 import com.discounthunter.android.data.wishlist.WishlistRepository
 import kotlinx.coroutines.Job
@@ -51,7 +52,7 @@ data class DetailUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val currencySymbol: String = "$",
-    /** The user's chosen currency as an ISO code, for conversion rather than relabelling. */
+    /** The device region's currency code. A display hint; prices are never converted. */
     val currencyCode: String = "USD",
     /** Today's rates, or null while they are still loading. */
     val fxRates: FxRates? = null,
@@ -172,43 +173,22 @@ data class DetailUiState(
                     final
                 }
             }
+            // Stores were consulted but nobody quoted a usable amount. Say so instead of leaving
+            // the headline empty or, worse, implying a zero price.
+            if (info.offers.isNotEmpty()) return PriceFormat.unavailable()
             return null
         }
 
     /**
-     * True when any price on this page had to be converted rather than quoted.
+     * Always false: the app no longer converts prices. Kept because the detail screen reads it.
      *
-     * Drives a one-line note telling the user the figure is an estimate at the day's rate. Showing
-     * a converted price as though it were a quoted one is the same class of lie as printing
-     * dollars under a euro sign; the difference is much smaller, but it is still there.
+     * A price from another region is shown in that store's own currency, never disguised as the
+     * user's, so there is no estimate to disclaim.
      */
-    val hasConvertedPrice: Boolean
-        get() {
-            val info = detail ?: return false
-            val target = currencyCode
-            val offers = info.offers.any { offer ->
-                offer.currencyCode.isNotBlank() &&
-                    !offer.currencyCode.equals(target, ignoreCase = true)
-            }
-            return offers || (info.price?.currency?.isNotBlank() == true &&
-                !info.price.currency.equals(target, ignoreCase = true))
-        }
+    val hasConvertedPrice: Boolean get() = false
 
-    /**
-     * A note under the price when some figure on this page is converted rather than quoted.
-     *
-     * Only shown when a conversion actually happened — a page of Steam prices fetched for the
-     * user's own region has nothing to disclaim, and a permanent caveat trains people to ignore it.
-     */
-    val convertedNote: String?
-        get() = when {
-            !hasConvertedPrice -> null
-            (fxRates?.isLoaded != true) -> "Prices from some stores are in another currency; " +
-                "the rate could not be loaded so they are shown as quoted."
-            fxRateDate != null -> "Some prices are converted from the store's currency at the " +
-                "rate published for ${fxRateDate}. The store's own price may differ slightly."
-            else -> "Some prices are converted from the store's currency."
-        }
+    /** No conversion happens, so there is never a conversion note to show. */
+    val convertedNote: String? get() = null
 }
 
 /**
@@ -238,6 +218,8 @@ class DetailViewModel(
     private val snapshotStore: SnapshotStore,
     /** Injected so every screen converts with the same rates; defaults keep tests simple. */
     private val fxRates: FxRates = FxRates(),
+    /** The process-wide region derived from the device locale; never a user setting. */
+    private val region: DeviceRegion = DeviceRegion.from("US"),
 ) : ViewModel() {
 
     private companion object {
@@ -273,8 +255,8 @@ class DetailViewModel(
         } ?: false
 
         current.copy(
-            currencySymbol = currentSettings.currencySymbol,
-            currencyCode = currentSettings.currency.code,
+            currencySymbol = region.symbol,
+            currencyCode = region.currencyCode,
             fxRates = fxRates,
             fxRateDate = fxRateDate,
             autoplayTrailers = currentSettings.autoplayTrailers,
@@ -311,14 +293,14 @@ class DetailViewModel(
         state.value = DetailUiState(
             reference = reference,
             isLoading = true,
-            currencySymbol = settings.currencySymbol,
+            currencySymbol = region.symbol,
             autoplayTrailers = settings.autoplayTrailers,
             preferStoreApps = settings.preferStoreApps,
         )
 
         loadJob = viewModelScope.launch {
             try {
-                val detail = repository.load(reference, settings.steamCountry)
+                val detail = repository.load(reference, region.country)
                 state.value = state.value.copy(detail = detail, isLoading = false)
                 loadHistory(detail)
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
@@ -348,7 +330,8 @@ class DetailViewModel(
      */
     private suspend fun loadHistory(detail: GameDetail) {
         val identity = detail.identity ?: return
-        val points = snapshotStore.priceHistory(identity)
+        // History is region-scoped: US snapshots must not be presented as GB or DE prices.
+        val points = snapshotStore.priceHistory(identity, region.country)
         // Guard against a slow read landing after the user moved to another game.
         if (state.value.detail?.identity != identity) return
         state.value = state.value.copy(history = points)
@@ -409,13 +392,13 @@ class DetailViewModel(
     /** The best store page to open from the primary action. */
     fun primaryUrl(): String? {
         val current = state.value
-        current.detail?.bestOffer(settings.currency.code, fxRates)?.url?.takeIf { it.isNotBlank() }?.let { return it }
+        current.detail?.bestOffer(region.currencyCode, fxRates)?.url?.takeIf { it.isNotBlank() }?.let { return it }
         current.detail?.webUrl?.takeIf { it.isNotBlank() }?.let { return it }
         return current.reference?.fallbackUrl?.takeIf { it.isNotBlank() }
     }
 
     /** The store of the best offer, for choosing a deep link. */
-    fun primaryStore() = state.value.detail?.bestOffer(settings.currency.code, fxRates)?.store
+    fun primaryStore() = state.value.detail?.bestOffer(region.currencyCode, fxRates)?.store
         ?: state.value.reference?.store
 
     /** The store-native identity of the game on screen. */

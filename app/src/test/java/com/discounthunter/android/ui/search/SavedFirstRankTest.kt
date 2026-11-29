@@ -51,6 +51,11 @@ class SavedFirstRankTest {
             saved.any { it.key == exact || it.titleKey == title }
         }
 
+    private fun rankAt(nowMillis: Long, rows: List<SearchResult>, saved: List<WishlistEntry>) =
+        SavedFirstRank.rank(rows, saved, nowMillis) { exact, title ->
+            saved.any { it.key == exact || it.titleKey == title }
+        }
+
     @Test
     fun `an unsaved list is returned untouched`() {
         val rows = listOf(result("A"), result("B"), result("C"))
@@ -113,6 +118,34 @@ class SavedFirstRankTest {
         val ranked = rank(rows, listOf(entry("Saved", 5_000), crossStoreEntry("Saved", 9_000)))
 
         assertEquals(listOf("Saved", "A", "B"), ranked.map { it.title })
+    }
+
+    @Test
+    fun `a legacy seconds timestamp is normalised before ordering`() {
+        val rows = listOf(result("A"), result("Saved"), result("B"))
+        val now = 1_700_000_000_000L
+        // 1_600_000_000 is epoch seconds (2020); read raw it would sort below B's millis stamp.
+        val legacy = entry("Saved", 1_600_000_000L)
+        val recent = entry("B", 1_500_000_000_000L)
+
+        val ranked = rankAt(now, rows, listOf(legacy, recent))
+
+        assertEquals(listOf("Saved", "B", "A"), ranked.map { it.title })
+    }
+
+    @Test
+    fun `a title matched row uses the earliest normalised stamp across all saves`() {
+        val shared = "Shared Title Game"
+        val rows = listOf(result("A"), result(shared), result("B"))
+        // The early save is a legacy seconds value on another store; the later one shares the
+        // title key on this store. Only the minimum of the two may rank the row.
+        val early = crossStoreEntry(shared, 1_500_000_000L)
+        val late = entry(shared, 1_690_000_000_000L)
+        val middle = entry("B", 1_600_000_000_000L)
+
+        val ranked = rankAt(1_700_000_000_000L, rows, listOf(early, late, middle))
+
+        assertEquals(listOf("B", shared, "A"), ranked.map { it.title })
     }
 
     @Test

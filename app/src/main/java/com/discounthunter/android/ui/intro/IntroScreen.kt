@@ -1,5 +1,6 @@
 package com.discounthunter.android.ui.intro
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -100,6 +101,17 @@ fun IntroScreen(
     val entrance = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         entrance.animateTo(1f, tween(700, easing = Motion.Emphasised))
+    }
+
+    // Back walks the tour one page at a time; on the first page it finishes the tour through the
+    // same onFinish as "Start", so the intro-seen preference is always written by the guarded
+    // repository method rather than by a raw edit here.
+    BackHandler {
+        if (pagerState.currentPage > 0) {
+            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+        } else {
+            onFinish()
+        }
     }
 
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

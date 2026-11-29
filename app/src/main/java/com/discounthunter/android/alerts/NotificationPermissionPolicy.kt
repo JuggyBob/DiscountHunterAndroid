@@ -57,4 +57,19 @@ object NotificationPermissionPolicy {
     /** True when the Settings screen should warn that the feature cannot post anything. */
     fun shouldWarn(alertsEnabled: Boolean, canPost: Boolean): Boolean =
         alertsEnabled && !canPost
+
+    /**
+     * True when permission was just granted and a catch-up check is due.
+     *
+     * A discovery detected while notifications were off is deliberately left pending in watch
+     * state. The moment permission becomes allowed is therefore the moment it can finally be
+     * announced; granting it again (or observing an already-granted state on resume) must not queue
+     * a redundant check.
+     *
+     * Mirrors [ExactAlarmPolicy.shouldRefreshAfterGrant] for the notification permission. The UI
+     * re-probes on ON_RESUME as well as in the launcher callback and calls the check on a
+     * false→true transition only.
+     */
+    fun shouldCheckAfterGrant(previouslyAllowed: Boolean, allowedNow: Boolean): Boolean =
+        allowedNow && !previouslyAllowed
 }

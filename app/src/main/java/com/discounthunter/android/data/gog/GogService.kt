@@ -4,10 +4,12 @@ import com.discounthunter.android.core.model.GameIdentity
 import com.discounthunter.android.core.model.StoreId
 import com.discounthunter.android.core.text.Json
 import com.discounthunter.android.core.text.TextTools
+import com.discounthunter.android.data.cache.CacheKey
 import com.discounthunter.android.data.cache.CacheKeys
 import com.discounthunter.android.data.cache.PayloadCache
 import com.discounthunter.android.data.net.HttpClient
 import com.discounthunter.android.data.net.Outcome
+import com.discounthunter.android.data.net.map
 import com.discounthunter.android.data.net.valueOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -30,6 +32,11 @@ class GogService(
         const val MAX_SEARCH_RESULTS = 24
         const val MAX_CACHED_PAGE_CHARS = 2_500_000
 
+        /** One catalogue page. A limit above this means "fetch every page". */
+        const val CATALOGUE_PAGE_SIZE = 60
+        /** Hard bound, so a broken catalogue response cannot make the refresh run forever. */
+        const val MAX_CATALOGUE_PAGES = 20
+
         /** Words that make a GOG full-text query useless on its own. */
         val SEARCH_NOISE = setOf(
             "the", "and", "for", "with", "from", "pack", "edition", "collection", "deluxe",
@@ -40,14 +47,62 @@ class GogService(
 
     // ------------------------------------------------------------------ deals
 
-    /** The catalogue ordered by deepest discount. */
+    /** The catalogue ordered by deepest discount, capped at [limit] unless "no cap" was asked. */
     suspend fun fetchDeals(limit: Int): Outcome<List<GogProduct>> =
-        fetchCatalogue(
-            limit = limit.coerceIn(5, 60),
-            sort = "desc:discount",
-            query = null,
-            key = CacheKeys.gogCatalogue("discount", limit.coerceIn(5, 60), null),
-        )
+        if (limit > CATALOGUE_PAGE_SIZE) {
+            fetchAllDeals()
+        } else {
+            val bounded = limit.coerceIn(5, CATALOGUE_PAGE_SIZE)
+            fetchCatalogue(
+                limit = bounded,
+                sort = "desc:discount",
+                query = null,
+                key = CacheKeys.gogCatalogue("discount", bounded, null),
+            ).map { it.products }
+        }
+
+    /**
+     * Every discounted catalogue page, keyed by store-native slug so an overlapping page cannot
+     * duplicate a product. A short page ends the walk; a failed page is fatal only when nothing at
+     * all was loaded. `offset` is the row offset and `limit` the page size.
+     */
+    private suspend fun fetchAllDeals(): Outcome<List<GogProduct>> {
+        val seen = LinkedHashMap<String, GogProduct>()
+        var sawFailure = false
+        for (page in 0 until MAX_CATALOGUE_PAGES) {
+            val offset = page * CATALOGUE_PAGE_SIZE
+            val key = CacheKey(
+                "gog", "catalog", "discount", CATALOGUE_PAGE_SIZE.toString(),
+                "all", "offset$offset", "v3",
+            )
+            when (
+                val outcome = fetchCatalogue(
+                    limit = CATALOGUE_PAGE_SIZE,
+                    sort = "desc:discount",
+                    query = null,
+                    key = key,
+                    offset = offset,
+                )
+            ) {
+                is Outcome.Failure -> {
+                    sawFailure = true
+                    break
+                }
+                is Outcome.Success -> {
+                    val page = outcome.value
+                    page.products.forEach { seen.putIfAbsent(it.identity.key, it) }
+                    // A page full of price-less or malformed products is still a full page. Using
+                    // the parsed count here ended the walk early and silently dropped the rest.
+                    if (page.rawCount < CATALOGUE_PAGE_SIZE) break
+                }
+            }
+        }
+        return when {
+            seen.isNotEmpty() -> Outcome.Success(seen.values.toList())
+            sawFailure -> Outcome.Failure(Outcome.Reason.NETWORK, "GOG catalogue did not answer.")
+            else -> Outcome.Success(emptyList())
+        }
+    }
 
     // ------------------------------------------------------------------ search
 
@@ -65,9 +120,21 @@ class GogService(
 
         val bounded = limit.coerceIn(3, 20)
         val seen = LinkedHashMap<String, GogProduct>()
+        // One failing query is not a reason to call the whole search empty. Keep the first failure
+        // and report it only when no query produced a product, so a partial answer still wins.
+        var firstFailure: Outcome.Failure? = null
+        fun note(outcome: Outcome<*>) {
+            if (firstFailure == null && outcome is Outcome.Failure) firstFailure = outcome
+        }
 
-        fetchCatalogue(bounded, "relevance", query, CacheKeys.gogCatalogue("search", bounded, query))
-            .valueOrNull()
+        val fullQuery = fetchCatalogue(
+            bounded,
+            "relevance",
+            query,
+            CacheKeys.gogCatalogue("search", bounded, query),
+        )
+        note(fullQuery)
+        fullQuery.valueOrNull()?.products
             ?.forEach { product -> seen.putIfAbsent(product.identity.key, product) }
 
         val words = TextTools.words(query)
@@ -82,14 +149,18 @@ class GogService(
 
         for (word in fallback) {
             if (seen.size >= MAX_SEARCH_RESULTS) break
-            fetchCatalogue(
+            val outcome = fetchCatalogue(
                 limit = 8,
                 sort = "relevance",
                 query = word,
                 key = CacheKeys.gogCatalogue("search", 8, word),
-            ).valueOrNull()?.forEach { product -> seen.putIfAbsent(product.identity.key, product) }
+            )
+            note(outcome)
+            outcome.valueOrNull()?.products
+                ?.forEach { product -> seen.putIfAbsent(product.identity.key, product) }
         }
 
+        firstFailure?.takeIf { seen.isEmpty() }?.let { return it }
         return Outcome.Success(seen.values.take(MAX_SEARCH_RESULTS).toList())
     }
 
@@ -147,15 +218,20 @@ class GogService(
 
     // ------------------------------------------------------------------ shared
 
+    /** One parsed page plus the number of raw rows GOG sent, which pagination must use. */
+    private data class CataloguePage(val products: List<GogProduct>, val rawCount: Int)
+
     private suspend fun fetchCatalogue(
         limit: Int,
         sort: String,
         query: String?,
         key: com.discounthunter.android.data.cache.CacheKey,
-    ): Outcome<List<GogProduct>> {
+        offset: Int = 0,
+    ): Outcome<CataloguePage> {
         val url = buildString {
             append(CATALOG).append("?limit=").append(limit)
             append("&order=").append(sort)
+            if (offset > 0) append("&offset=").append(offset)
             if (!query.isNullOrBlank()) append("&query=").append(encode(query))
         }
 
@@ -167,9 +243,10 @@ class GogService(
                 is Outcome.Success -> response.value.also { cache.write(key, it.toString()) }
             }
 
-        val products = (root as? JsonObject)?.get("products") as? JsonArray ?: return Outcome.Success(emptyList())
+        val products = (root as? JsonObject)?.get("products") as? JsonArray
+            ?: return Outcome.Success(CataloguePage(emptyList(), 0))
         val parsed = products.mapNotNull { parseProduct(it as? JsonObject) }
-        return Outcome.Success(parsed)
+        return Outcome.Success(CataloguePage(parsed, products.size))
     }
 
     fun parseProduct(product: JsonObject?): GogProduct? {
@@ -181,8 +258,10 @@ class GogService(
         val identity = GameIdentity.gog(slug) ?: return null
 
         val price = Json.obj(product, "price")
-        var final = 0.0
-        var base = 0.0
+        // NaN means "the store did not quote this", not "it is free". A fabricated zero used to put
+        // price-less products at the top of every sort and let them pass discount filters.
+        var final = Double.NaN
+        var base = Double.NaN
         var discount = 0.0
         var currency = ""
 
@@ -191,24 +270,30 @@ class GogService(
             // fallback for older catalogue entries.
             val finalMoney = Json.obj(price, "finalMoney")
             val baseMoney = Json.obj(price, "baseMoney")
-            final = finalMoney?.let { Json.dbl(it, "amount") } ?: Json.dbl(price, "final")
-            base = baseMoney?.let { Json.dbl(it, "amount") } ?: Json.dbl(price, "base")
+            final = moneyAmount(finalMoney, "amount")
+                ?: moneyAmount(price, "final")
+                ?: Double.NaN
+            base = moneyAmount(baseMoney, "amount")
+                ?: moneyAmount(price, "base")
+                ?: Double.NaN
 
-            // Which currency that number is actually in. The catalogue ignores a `currency` query
-            // parameter, so without this the app would print a dollar amount with a euro sign.
+            // Honour the store's own code. Blank is kept blank so the UI never borrows a symbol.
             currency = Json.str(finalMoney, "currency")
                 .ifBlank { Json.str(baseMoney, "currency") }
 
             val discountText = Json.str(price, "discount")
             discount = if (discountText.isNotBlank()) {
-                TextTools.toDouble(discountText.removePrefix("-"))
+                TextTools.toDouble(discountText.removePrefix("-"), Double.NaN)
             } else {
-                Json.dbl(price, "discount")
+                Json.dbl(price, "discount", Double.NaN)
             }
+            if (discount.isNaN()) discount = 0.0
         }
 
-        if (discount <= 0 && base > 0 && final >= 0) {
-            discount = Math.round((1 - final / base) * 1000) / 10.0
+        // Only a genuinely discounted row may derive a badge: final must be positive and strictly
+        // below retail. A free row (final == 0) is handled by the price, not by a derived 100%.
+        if (discount <= 0 && base.isFinite() && final.isFinite() && base > final && final > 0) {
+            discount = (Math.round((1 - final / base) * 1000) / 10.0).coerceIn(0.0, 100.0)
         }
 
         return GogProduct(
@@ -236,6 +321,10 @@ class GogService(
             storeUrl = product.url,
             currencyCode = product.currencyCode,
         )
+
+    /** A published amount, or null when the field is absent/unparseable. */
+    private fun moneyAmount(element: kotlinx.serialization.json.JsonElement?, field: String): Double? =
+        Json.dbl(element, field, Double.NaN).takeIf { it.isFinite() }
 
     private fun encode(value: String): String =
         java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")

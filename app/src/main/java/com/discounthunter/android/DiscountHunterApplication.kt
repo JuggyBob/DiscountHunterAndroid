@@ -6,6 +6,8 @@ import coil.ImageLoaderFactory
 import com.discounthunter.android.data.image.DiscountHunterImageLoaderFactory
 import com.discounthunter.android.di.AppContainer
 import com.discounthunter.android.diagnostics.AppLog
+import com.discounthunter.android.update.ForegroundActivityTracker
+import com.discounthunter.android.update.InstallResultsStore
 
 /**
  * The application.
@@ -29,6 +31,13 @@ class DiscountHunterApplication : Application(), ImageLoaderFactory {
         }
 
         container = AppContainer(this)
+
+        // An update kills the process that started it, so the install outcome is read back here
+        // rather than living only in a flow. The tracker lets the install receiver tell a genuine
+        // foreground start from a blocked background activity launch.
+        InstallResultsStore.initialize(this)
+        registerActivityLifecycleCallbacks(ForegroundActivityTracker)
+
         container.start()
         // A crash report that says "the app closed" is not a report. Recording the last known
         // state here means an exported log opens with the state the app was in when it died.

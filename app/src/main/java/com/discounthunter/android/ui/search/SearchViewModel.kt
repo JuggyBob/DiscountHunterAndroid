@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.discounthunter.android.core.model.SearchResult
 import com.discounthunter.android.core.model.WishlistEntry
 import com.discounthunter.android.data.repo.SearchRepository
-import com.discounthunter.android.data.settings.AppSettings
+import com.discounthunter.android.data.settings.DeviceRegion
 import com.discounthunter.android.data.settings.SettingsRepository
 import com.discounthunter.android.data.wishlist.WishlistRepository
 import kotlinx.coroutines.Job
@@ -14,8 +14,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -26,6 +24,8 @@ data class SearchUiState(
     val hasSearched: Boolean = false,
     val message: String? = null,
     val currencySymbol: String = "$",
+    /** The device region's code, used only as a fallback label for rows with no store currency. */
+    val currencyCode: String = "USD",
     val recentSearches: List<String> = emptyList(),
     /**
      * The saved games, published so the row stars recompose when one changes.
@@ -57,6 +57,8 @@ class SearchViewModel(
     private val repository: SearchRepository,
     private val settingsRepository: SettingsRepository,
     private val wishlistRepository: WishlistRepository,
+    /** The process-wide region derived from the device locale; never a user setting. */
+    private val region: DeviceRegion = DeviceRegion.from("US"),
 ) : ViewModel() {
 
     private companion object {
@@ -73,7 +75,6 @@ class SearchViewModel(
 
     private var searchJob: Job? = null
     private var generation = 0
-    private var settings: AppSettings = AppSettings()
 
     val uiState: StateFlow<SearchUiState> = combine(
         combine(query, results, searching, hasSearched, message) { text, rows, busy, searched, note ->
@@ -90,7 +91,8 @@ class SearchViewModel(
             isSearching = queryState.busy,
             hasSearched = queryState.searched,
             message = queryState.note,
-            currencySymbol = currentSettings.currencySymbol,
+            currencySymbol = region.symbol,
+            currencyCode = region.currencyCode,
             recentSearches = currentSettings.recentSearches,
             wishlistEntries = saved,
         )
@@ -107,12 +109,6 @@ class SearchViewModel(
         val searched: Boolean,
         val note: String?,
     )
-
-    init {
-        settingsRepository.settings
-            .onEach { settings = it }
-            .launchIn(viewModelScope)
-    }
 
     // ------------------------------------------------------------------ actions
 
@@ -175,7 +171,7 @@ class SearchViewModel(
             hasSearched.value = true
             message.value = "Searching Steam, GOG and Epic…"
 
-            val response = repository.search(term, settings.steamCountry)
+            val response = repository.search(term, region.country)
 
             // Only the newest search may publish. This is what stops one game's results from
             // appearing under another game's heading.

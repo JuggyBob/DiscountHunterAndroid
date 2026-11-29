@@ -16,7 +16,8 @@ package com.discounthunter.android.update
  *  * `-` and `*` bullet lists, rendered with a bullet.
  *  * `**bold**`, `*italic*` and `` `code` ``.
  *  * `---` horizontal rules.
- *  * HTML tags, which GitHub's own release bodies sometimes contain, stripped rather than shown.
+ *  * HTML tags, which GitHub's own release bodies sometimes contain, stripped rather than shown,
+ *    with their entities decoded afterwards so `&amp;` is not printed literally.
  *
  * ## What it deliberately does not do
  *
@@ -43,7 +44,7 @@ object ReleaseNotesFormatter {
     fun parse(markdown: String): List<Line> {
         val lines = mutableListOf<Line>()
         for (raw in markdown.replace("\r\n", "\n").split('\n')) {
-            val line = stripHtml(raw).trimEnd()
+            val line = decodeEntities(stripHtml(raw)).trimEnd()
             when {
                 line.isBlank() -> continue
                 line.trim().startsWith("---") && line.trim().all { it == '-' } -> {
@@ -85,6 +86,44 @@ object ReleaseNotesFormatter {
      */
     private fun stripHtml(text: String): String =
         text.replace(Regex("<[^>]*>"), "")
+
+    /**
+     * Turns HTML entities into the characters they stand for.
+     *
+     * Done *after* [stripHtml]: the tags are gone, but GitHub bodies frequently contain `&amp;`,
+     * `&lt;` and friends outside any tag, and printing those literally looks broken. One regex pass
+     * handles named and numeric (decimal and hex) references; a single pass also means `&amp;lt;`
+     * decodes once to the literal `&lt;` rather than being silently decoded twice.
+     */
+    private fun decodeEntities(text: String): String {
+        if ('&' !in text) return text
+        return ENTITY.replace(text) { match ->
+            val reference = match.groupValues[1]
+            if (reference.startsWith("#")) {
+                val code = if (reference.startsWith("#x", ignoreCase = true)) {
+                    reference.substring(2).toIntOrNull(16)
+                } else {
+                    reference.substring(1).toIntOrNull()
+                }
+                if (code == null) match.value else runCatching {
+                    Character.toChars(code).concatToString()
+                }.getOrDefault(match.value)
+            } else {
+                NAMED_ENTITIES[reference.lowercase()] ?: match.value
+            }
+        }
+    }
+
+    private val ENTITY = Regex("&(#(?:x[0-9a-fA-F]+|[0-9]+)|[A-Za-z][A-Za-z0-9]*);")
+
+    private val NAMED_ENTITIES = mapOf(
+        "amp" to "&",
+        "lt" to "<",
+        "gt" to ">",
+        "quot" to "\"",
+        "apos" to "'",
+        "nbsp" to " ",
+    )
 
     /**
      * One run of text with a single style.

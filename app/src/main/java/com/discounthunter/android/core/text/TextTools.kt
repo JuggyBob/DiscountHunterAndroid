@@ -8,7 +8,21 @@ object TextTools {
 
     private val WHITESPACE = Regex("[ \\t\\u00A0]+")
     private val WORD = Regex("[A-Za-z0-9']+")
-    private val ROMAN = Regex("^[IVXLCDM]+$")
+    /**
+     * A canonical Roman numeral, not merely a run of Roman letters. The previous `^[IVXLCDM]+$`
+     * accepted any all-caps word made from those letters ("MIX", "CIVIL", "DID") and mangled it
+     * into an arbitrary number. Grouping the thousands/hundreds/tens/units places means an ordinary
+     * word like "CIVIL" no longer passes at all.
+     */
+    private val ROMAN = Regex(
+        "^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$",
+    )
+    /**
+     * Game titles use Roman numerals as small sequence numbers ("IV", "XVI"), not as thousands.
+     * Capping the folded value also keeps a legitimate word that *is* canonical Roman — "MIX" is
+     * 1009 — from turning the title key `mix` into `1009`.
+     */
+    private const val MAX_TITLE_ROMAN = 100
     private val ROMAN_VALUES = mapOf(
         'I' to 1, 'V' to 5, 'X' to 10, 'L' to 50, 'C' to 100, 'D' to 500, 'M' to 1000,
     )
@@ -168,14 +182,16 @@ object TextTools {
     /** One word of a title, remembering whether it was written in upper case. */
     private data class Word(val text: String, val looksLikeRomanNumeral: Boolean) {
         /**
-         * Folds a roman numeral into its arabic value.
+         * Folds a canonical roman numeral into its arabic value.
          *
-         * The upper-case check is what keeps ordinary words that happen to consist of roman letters
-         * — "mix", "civil", "did", "mid" — from being mangled into numbers.
+         * Both the upper-case check and the canonical full-match are needed: the first keeps an
+         * ordinary lower-case word ("mix") out, the second keeps an all-caps word made of roman
+         * letters ("CIVIL", "DID") out. The value cap handles the remaining case — "MIX" *is* a
+         * valid numeral (1009) but a word in a title, and folding it used to produce `1009`.
          */
         fun fold(): String =
             if (looksLikeRomanNumeral && ROMAN.matches(text.uppercase())) {
-                toRomanInt(text).takeIf { it > 0 }?.toString() ?: text
+                toRomanInt(text).takeIf { it in 1..MAX_TITLE_ROMAN }?.toString() ?: text
             } else {
                 text
             }

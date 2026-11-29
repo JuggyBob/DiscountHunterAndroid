@@ -27,9 +27,51 @@
     -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!--
+        Package visibility (Android 11 / API 30+).
+
+        StoreLinks probes the store apps with resolveActivity() for ACTION_VIEW. Without matching
+        declarations here the system filters those apps out of the answer and the Settings screen
+        reports "no store app installed" even when one is. The declarations are kept as narrow as
+        the probes: two launcher schemes and the three storefront hosts this app actually links to.
+        No package names are declared, and nothing else becomes visible to this application.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="steam" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="com.epicgames.launcher" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="https" android:host="store.steampowered.com" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="https" android:host="www.gog.com" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="https" android:host="gog.com" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="https" android:host="store.epicgames.com" />
+        </intent>
+    </queries>
+
     <application
         android:name=".DiscountHunterApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -112,6 +154,11 @@
         <!--
             Alarms do not survive a reboot, so the schedule is restored here. The user's setting
             is the source of truth: a reboot must not switch monitoring back on if it was off.
+
+            Only BOOT_COMPLETED is accepted here, which is the one action that needs an exported
+            receiver. MY_PACKAGE_REPLACED is delivered by the system to a separate, non-exported
+            receiver below; accepting it in an exported receiver let any app spoof the action and
+            start work on our behalf.
         -->
         <receiver
             android:name=".alerts.BootReceiver"
@@ -119,6 +166,18 @@
             android:directBootAware="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+            Package replacement is a protected system broadcast. A non-exported receiver is enough,
+            and prevents an external app from triggering a restore by sending the action itself.
+        -->
+        <receiver
+            android:name=".alerts.PackageReplacedReceiver"
+            android:exported="false"
+            android:directBootAware="false">
+            <intent-filter>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>

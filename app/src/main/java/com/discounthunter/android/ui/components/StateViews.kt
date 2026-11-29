@@ -6,11 +6,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.CloudOff
@@ -191,7 +192,7 @@ fun NoticeBanner(
 @Composable
 fun ShimmerBox(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(8.dp),
+    shape: Shape = ArtworkShape,
 ) {
     val transition = rememberInfiniteTransition(label = "shimmer")
     val alpha by transition.animateFloat(
@@ -235,18 +236,40 @@ fun FullScreenLoading(label: String? = null, modifier: Modifier = Modifier) {
     }
 }
 
-/** A three-slot skeleton used for the first paint of the deal list. */
+/**
+ * A skeleton that mirrors the deal-card arrangement exactly: 12 dp padding, a 10 dp gap, top-aligned
+ * rows, a 16:9 artwork shimmer filling the left half and a weighted text column on the right whose
+ * bottom-right corner reserves a 36 dp star slot plus a 96 dp button slot. Reserving those trailing
+ * slots stops the placeholder text from occupying space the real card will hand to controls, which
+ * otherwise makes the first paint jump.
+ */
 @Composable
 fun CardSkeleton(modifier: Modifier = Modifier) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxWidth().padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        ShimmerBox(modifier = Modifier.size(width = 132.dp, height = 74.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ShimmerBox(
+            modifier = Modifier.weight(1f).aspectRatio(16f / 9f),
+            shape = ArtworkShape,
+        )
+        Column(modifier = Modifier.weight(1f)) {
             ShimmerBox(modifier = Modifier.fillMaxWidth().height(18.dp))
+            Spacer(Modifier.height(4.dp))
             ShimmerBox(modifier = Modifier.fillMaxWidth(0.7f).height(14.dp))
+            Spacer(Modifier.height(6.dp))
             ShimmerBox(modifier = Modifier.width(96.dp).height(14.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ShimmerBox(modifier = Modifier.size(36.dp), shape = CircleShape)
+                Spacer(Modifier.width(4.dp))
+                ShimmerBox(modifier = Modifier.width(96.dp).height(36.dp))
+            }
         }
     }
 }

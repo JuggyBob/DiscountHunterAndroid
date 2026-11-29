@@ -35,9 +35,11 @@ import com.discounthunter.android.ui.navigation.Destinations
  * **new price** and the **discount**, because that is what the user has to act on — and it says
  * what the price is in, rather than leaving the reader to work it out.
  *
- * Converted prices are marked with a `~`, exactly as they are in the app. A converted price is an
- * estimate, and a notification that presents it as a quoted price is lying in the one place the
- * user is most likely to act on it.
+ * Prices are formatted by [PriceFormat] from the store's currency and the current rates, so a
+ * converted price is labelled as an estimate there rather than in a hard-coded symbol here.
+ *
+ * A channel the user has silenced counts as **undelivered**, not delivered: its identity key is
+ * left out of [lastPostedKeys] so the discovery is still pending when the channel is re-enabled.
  */
 class AlertNotifier(
     private val context: Context,
@@ -46,6 +48,20 @@ class AlertNotifier(
 ) {
 
     private val manager = NotificationManagerCompat.from(context)
+
+    /**
+     * The identity keys whose notifications the last [announce] call actually posted.
+     *
+     * A count is not enough: if three sales were detected and only the first post succeeded (the
+     * permission was revoked mid-loop), the caller must still remember the other two so they can be
+     * announced later. The worker uses this set to keep undelivered fingerprints out of the saved
+     * watch state, while [announce] keeps returning the count for the diagnostics line.
+     *
+     * Reset on every [announce], so a caller can never mistake keys from an earlier check for keys
+     * posted by this one.
+     */
+    private val postedKeys = mutableSetOf<String>()
+    val lastPostedKeys: Set<String> get() = postedKeys.toSet()
 
     /** Creates the channels. Safe to call repeatedly; the system ignores a duplicate. */
     fun ensureChannels() {
@@ -76,8 +92,22 @@ class AlertNotifier(
         system.createNotificationChannel(free)
     }
 
-    /** True when the user has allowed notifications. */
+    /** True when the user has allowed notifications at all. */
     fun canPost(): Boolean = hasPermission() && manager.areNotificationsEnabled()
+
+    /** True when notifications are allowed and this particular channel has not been silenced. */
+    private fun canPostOn(channel: String): Boolean = canPost() && !isChannelBlocked(channel)
+
+    /**
+     * A channel the user set to `IMPORTANCE_NONE` is effectively a delivery failure. Checking it
+     * here is what keeps a silenced "Sales" channel from consuming a discovery: the caller only
+     * advances watch state for keys in [lastPostedKeys].
+     */
+    internal fun isChannelBlocked(channel: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val system = context.getSystemService(NotificationManager::class.java) ?: return false
+        return channelBlocked(runCatching { system.getNotificationChannel(channel)?.importance }.getOrNull())
+    }
 
     /**
      * The runtime permission check.
@@ -103,51 +133,87 @@ class AlertNotifier(
      * Returns how many notifications were posted, which the log records so a user reporting
      * "I got no notification" can be checked against what the app thought it did.
      */
-    fun announce(detection: Detection, currencySymbol: String, currencyCode: String): Int {
+    fun announce(detection: Detection, currencyCode: String): Int {
+        postedKeys.clear()
         ensureChannels()
         if (!canPost()) {
             AppLog.w("Alerts: notifications are disabled, so nothing was announced")
             return 0
         }
 
-        var posted = 0
         for (sale in detection.sales) {
-            post(saleNotification(sale, currencySymbol, currencyCode), sale.identityKey)
-            posted++
+            if (post(saleNotification(sale, currencyCode), sale.identityKey, CHANNEL_SALES)) {
+                postedKeys += sale.identityKey
+            }
         }
         for (free in detection.freeGames) {
-            post(freeNotification(free, currencySymbol), free.identityKey)
-            posted++
+            if (post(freeNotification(free), free.identityKey, CHANNEL_FREE)) {
+                postedKeys += free.identityKey
+            }
         }
-        if (posted > 0) AppLog.i("Alerts: announced $posted notification(s)")
+        val posted = postedKeys.size
+        if (posted > 0) {
+            postSummary(detection, posted)
+            AppLog.i("Alerts: announced $posted notification(s)")
+        } else if (detection.hasAnythingToAnnounce) {
+            // This used to be reported as a successful announcement even when every post was
+            // skipped, which consumed the discovery and made the news unreachable later.
+            AppLog.w("Alerts: there was news, but no notification could be posted")
+        }
         return posted
     }
 
-    private fun post(notification: Notification, tag: String) {
+    /** True only when the system accepted the notification. */
+    private fun post(notification: Notification, tag: String, channel: String): Boolean {
         // Checked here rather than only once at the top of [announce]. The permission can be
         // revoked between the two, and a background job that posts without checking crashes the
-        // app rather than skipping a notification.
-        if (!canPost()) {
-            AppLog.w("Alerts: notifications are not allowed, so a notification was skipped")
-            return
+        // app rather than skipping a notification. The channel check is per notification: the user
+        // can silence "Sales" while leaving "Free games" on, and a silenced channel must not count
+        // as a delivered discovery.
+        if (!canPostOn(channel)) {
+            AppLog.w("Alerts: a notification for $tag was skipped because its channel is blocked")
+            return false
         }
         // The explicit catch is not defensive padding. The permission can be revoked between the
         // check above and the call below - the user can do it from system settings while the
         // background job is running - and the system answers that with a SecurityException. In a
         // background job that would be an unhandled exception and a crash report for what is
         // really a revoked permission.
-        try {
+        return try {
             manager.notify(tag, NOTIFICATION_ID, notification)
+            true
         } catch (error: SecurityException) {
             AppLog.w("Alerts: the notification permission was revoked: ${error.message}")
+            false
         } catch (error: Exception) {
-            AppLog.e("Alerts: could not post a notification", error)
+            AppLog.e("Alerts: could not post a notification for $tag", error)
+            false
         }
+    }
+
+    /**
+     * Posts the single group header. Android needs a summary for a group to be collapsible; with
+     * only children carrying [GROUP_KEY] the shade shows a pile of unrelated notifications.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun postSummary(detection: Detection, posted: Int) {
+        if (!canPost()) return
+        // Put the summary on a channel that actually posted, or the summary itself is silenced.
+        val salesPosted = detection.sales.count { it.identityKey in postedKeys }
+        val channel = if (salesPosted > 0) CHANNEL_SALES else CHANNEL_FREE
+        if (isChannelBlocked(channel)) return
+        val summary = builder(channel, context.getString(R.string.app_name))
+            .setGroupSummary(true)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(context.getString(R.string.settings_alerts_outcome_announced, posted))
+            .setOnlyAlertOnce(true)
+            .build()
+        runCatching { manager.notify(GROUP_SUMMARY_ID, summary) }
+            .onFailure { AppLog.w("Alerts: the group summary could not be posted: ${it.message}") }
     }
 
     private fun saleNotification(
         sale: SaleAlert,
-        currencySymbol: String,
         currencyCode: String,
     ): Notification {
         val percent = sale.discountPercent.toInt().coerceIn(0, 100)
@@ -173,7 +239,7 @@ class AlertNotifier(
             .build()
     }
 
-    private fun freeNotification(free: FreeGameAlert, currencySymbol: String): Notification {
+    private fun freeNotification(free: FreeGameAlert): Notification {
         val text = context.getString(R.string.alert_free_body, free.store.displayName)
         return builder(CHANNEL_FREE, free.title)
             .setContentTitle(context.getString(R.string.alert_free_title, free.title))
@@ -225,7 +291,7 @@ class AlertNotifier(
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return PendingIntent.getActivity(
             context,
-            (identity?.key ?: title).hashCode(),
+            requestCodeFor(identity?.key ?: title),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -235,10 +301,36 @@ class AlertNotifier(
         const val CHANNEL_SALES = "discount_hunter_sales"
         const val CHANNEL_FREE = "discount_hunter_free"
 
-        /** All the notifications share one id so the system collapses them into a summary. */
+        /** Child notifications share one id and are distinguished by their tag (the identity key). */
         private const val NOTIFICATION_ID = 4200
+
+        /** The group header. A different id from the children, so it is not replaced by them. */
+        private const val GROUP_SUMMARY_ID = 4201
+
         private const val GROUP_KEY = "discount_hunter_alerts"
+
+        /**
+         * Stable, collision-free request codes for the content intents.
+         *
+         * `title.hashCode()` collides easily — two games with similar names can produce the same
+         * code, in which case the second PendingIntent silently replaces the first. A process-wide
+         * map gives each key one code for the life of the process; codes are reallocated after a
+         * process restart, which is harmless because PendingIntents are rebuilt then too.
+         */
+        private val requestCodes = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        private val nextRequestCode = java.util.concurrent.atomic.AtomicInteger(9_000)
+
+        internal fun requestCodeFor(key: String): Int =
+            requestCodes.computeIfAbsent(key) { nextRequestCode.getAndIncrement() }
     }
 }
+
+/**
+ * Pure decision behind the per-channel importance check, so it can be tested without a device.
+ *
+ * `null` means the channel is unknown (pre-O, or not created yet) and is not treated as blocked.
+ */
+internal fun channelBlocked(importance: Int?): Boolean =
+    importance == NotificationManager.IMPORTANCE_NONE
 
 

@@ -14,9 +14,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.discounthunter.android.R
 import com.discounthunter.android.core.model.Deal
 import com.discounthunter.android.core.model.FxRates
 import com.discounthunter.android.core.model.PriceFormat
@@ -132,36 +134,50 @@ fun PriceLine(
     /**
      * The currency the store actually quoted these prices in, when it said.
      *
-     * Blank means the caller has already converted or the store re-quotes per region — see
-     * [PriceFormat.priceWith].
+     * Blank means the store did not report a code; it is never replaced with [chosenCode].
      */
     currencyCode: String = "",
-    /** Rates for converting [currencyCode] into the user's chosen currency. */
+    /** Rates are no longer used; kept so existing call sites compile. */
     fx: FxRates? = null,
-    /** The user's chosen currency, as an ISO code. */
+    /** The user's chosen region, as an ISO code. Never substituted for [currencyCode]. */
     chosenCode: String = "USD",
+    /** True when the caller knows no price was quoted. */
+    unavailable: Boolean = false,
 ) {
     val muted = LocalExtraColors.current.mutedPrice
+    val priceUnknown = unavailable || !PriceFormat.isKnownPrice(salePrice)
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            text = PriceFormat.priceWith(salePrice, chosenCode, currencyCode, fx),
+            text = if (priceUnknown) {
+                stringResource(R.string.price_unavailable)
+            } else {
+                PriceFormat.priceWith(salePrice, chosenCode, currencyCode, fx)
+            },
+            modifier = Modifier.alignByBaseline(),
             style = if (compact) {
                 MaterialTheme.typography.titleSmall
             } else {
                 MaterialTheme.typography.titleMedium
             },
             color = if (isFree) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
-        if (!isFree && originalPrice > salePrice + Deal.PRICE_EPSILON) {
+        if (!priceUnknown && !isFree && originalPrice > salePrice + Deal.PRICE_EPSILON) {
             Text(
                 text = PriceFormat.priceWith(originalPrice, chosenCode, currencyCode, fx),
+                modifier = Modifier.alignByBaseline(),
                 style = MaterialTheme.typography.bodySmall,
                 color = muted,
                 textDecoration = TextDecoration.LineThrough,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -177,34 +193,42 @@ fun PriceLine(
 @Composable
 fun BestPriceLabel(
     price: Double,
-    storeName: String?,
+    storeName: String? = null,
     currencySymbol: String,
     isFree: Boolean,
     modifier: Modifier = Modifier,
-    /** The currency the store quoted [price] in; blank means it is already the user's. */
-    currencyCode: String = "",
-    /** The user's chosen currency, for conversion. */
+    /** The currency the store actually quoted [price] in; blank means it did not say. */
+    currencyCode: String? = null,
+    /** The user's chosen region, as an ISO code. Never used to relabel a foreign amount. */
     chosenCode: String = "USD",
     fx: FxRates? = null,
+    /** True when no store quoted a usable price. */
+    unavailable: Boolean = false,
 ) {
+    val priceUnknown = unavailable || !PriceFormat.isKnownPrice(price)
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         Text(
-            text = if (isFree) {
-                "Best: FREE"
-            } else {
-                // Same conversion the feed and the detail page use, so one game cannot show three
-                // different numbers in three places.
-                "Best: ${PriceFormat.priceWith(price, chosenCode, currencyCode, fx)}"
+            text = when {
+                priceUnknown -> stringResource(R.string.best_price_unavailable)
+                isFree -> "Best: FREE"
+                else -> "Best: " + PriceFormat.priceWith(
+                    price, chosenCode, currencyCode.orEmpty(), fx,
+                )
             },
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
         if (!storeName.isNullOrBlank()) {
             Text(
                 text = " · $storeName",
+                modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }

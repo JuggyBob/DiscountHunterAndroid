@@ -76,8 +76,11 @@ fun FilterSheet(
     val focusRequester = remember { FocusRequester() }
 
     fun apply() {
-        stores.forEach { if (it !in state.enabledStores) onToggleStore(it) }
-        state.enabledStores.forEach { if (it !in stores) onToggleStore(it) }
+        // A sheet edit must never leave zero stores: that could not be persisted and would disagree
+        // with the Settings screen. The chip guard below normally prevents it; this is the safety net.
+        val target = stores.ifEmpty { setOf(state.enabledStores.firstOrNull() ?: StoreId.STEAM) }
+        target.forEach { if (it !in state.enabledStores) onToggleStore(it) }
+        state.enabledStores.forEach { if (it !in target) onToggleStore(it) }
         onDiscountChange(discount)
         onSortChange(sort)
         onTitleQueryChange(query)
@@ -113,7 +116,12 @@ fun FilterSheet(
                         store = store,
                         selected = store in stores,
                         onClick = {
-                            stores = if (store in stores) stores - store else stores + store
+                            // Keep at least one store selected: the last store cannot be turned off.
+                            stores = when {
+                                store !in stores -> stores + store
+                                stores.size == 1 -> stores
+                                else -> stores - store
+                            }
                         },
                     )
                 }

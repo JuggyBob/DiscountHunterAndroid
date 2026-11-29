@@ -1,5 +1,6 @@
 package com.discounthunter.android.alerts
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -99,6 +100,32 @@ class AlarmScheduleTest {
                 force = false,
                 intervalMillis = interval,
             ),
+        )
+    }
+
+    @Test
+    fun `a permission upgrade forces a re-arm even with a pending alarm`() {
+        // The alarm was armed inexactly before the user granted exact alarms. Without a forced
+        // re-arm it would stay inexact (and deferrable by Doze) for another whole hour. This is the
+        // case DealAlertScheduler.refreshAlarmAfterPermissionGrant exists for.
+        assertTrue(
+            AlarmSchedule.shouldArm(
+                now = now,
+                nextAlarmAt = now + 10 * 60_000L,
+                hasPendingAlarm = true,
+                force = true,
+                intervalMillis = interval,
+            ),
+        )
+    }
+
+    @Test
+    fun `a revoked permission falls back to an inexact alarm`() {
+        // The scheduler picks the mode through the pure policy before calling AlarmManager, so the
+        // fallback is testable without a framework mock: a late check is better than none.
+        assertEquals(
+            ExactAlarmPolicy.AlarmMode.INEXACT,
+            ExactAlarmPolicy.alarmMode(apiLevel = 33, canScheduleExact = false),
         )
     }
 }

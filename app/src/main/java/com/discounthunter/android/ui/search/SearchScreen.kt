@@ -68,7 +68,6 @@ fun SearchScreen(
     viewModel: SearchViewModel,
     wishlistRepository: WishlistRepository,
     onOpenGame: (GameReference) -> Unit,
-    onGetBestOffer: (SearchResult) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -143,9 +142,9 @@ fun SearchScreen(
                             modifier = Modifier.animateItem(),
                             result = result,
                             currencySymbol = state.currencySymbol,
+                            currencyCode = state.currencyCode,
                             isSaved = wishlistRepository.matches(result.wishlistKey, result.titleKey),
                             onOpen = { result.reference?.let(onOpenGame) },
-                            onGetBestOffer = { onGetBestOffer(result) },
                             onToggleWishlist = { viewModel.toggleWishlist(result) },
                         )
                     }
@@ -159,9 +158,9 @@ fun SearchScreen(
 private fun SearchResultCard(
     result: SearchResult,
     currencySymbol: String,
+    currencyCode: String,
     isSaved: Boolean,
     onOpen: () -> Unit,
-    onGetBestOffer: () -> Unit,
     onToggleWishlist: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -177,10 +176,15 @@ private fun SearchResultCard(
         leading = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 BestPriceLabel(
-                    price = result.cheapestPrice,
+                    // Known games without a quoted price must read "Price unavailable", not "Free".
+                    price = result.cheapestPrice ?: 0.0,
                     storeName = storeLabel(result),
                     currencySymbol = currencySymbol,
                     isFree = result.isFree,
+                    // Only the store that supplied the cheapest price may define its code.
+                    currencyCode = result.cheapestCurrencyCode,
+                    chosenCode = currencyCode,
+                    unavailable = result.cheapestPrice == null,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     result.matchedStores.sortedBy { it.ordinal }.forEach { store ->

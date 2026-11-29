@@ -15,8 +15,12 @@ data class SearchResult(
     val thumbUrl: String,
     val steamAppId: Int? = null,
     val steamPrice: Double? = null,
+    /** The currency Steam quoted [steamPrice] in, when it published one. */
+    val steamCurrencyCode: String = "",
     val gogSlug: String? = null,
     val gogPrice: Double? = null,
+    /** The currency GOG quoted [gogPrice] in, when it published one. */
+    val gogCurrencyCode: String = "",
     val epicSlug: String? = null,
     val epicUrl: String? = null,
     val epicFree: Boolean = false,
@@ -31,19 +35,48 @@ data class SearchResult(
 
     val hasAnyStore: Boolean get() = matchedStores.isNotEmpty()
 
-    /** Cheapest known price; 0 when a store offers the game for free. */
-    val cheapestPrice: Double
-        get() = when {
-            epicFree -> 0.0
-            steamPrice != null && gogPrice != null -> minOf(steamPrice, gogPrice)
-            steamPrice != null -> steamPrice
-            gogPrice != null -> gogPrice
-            else -> 0.0
+    /**
+     * Cheapest *known* price, or null when no store quoted a usable amount.
+     *
+     * Zero used to be the fallback, which made a game with no price at all look free. Null is the
+     * honest answer and lets the UI say "Price unavailable" and rank such rows last.
+     */
+    val cheapestPrice: Double?
+        get() {
+            if (epicFree) return 0.0
+            return buildList {
+                steamPrice?.let { if (PriceFormat.isKnownPrice(it)) add(it) }
+                gogPrice?.let { if (PriceFormat.isKnownPrice(it)) add(it) }
+            }.minOrNull()
         }
 
-    val hasPrice: Boolean get() = epicFree || steamPrice != null || gogPrice != null
+    /**
+     * The currency quoted by whichever store actually supplied [cheapestPrice].
+     *
+     * A losing store never gets to relabel the winner: GOG's `GBP` cannot turn a cheaper Steam price
+     * into pounds. A store that published no code leaves this blank so the UI prints a bare amount,
+     * and an Epic free price has no code at all.
+     */
+    val cheapestCurrencyCode: String
+        get() {
+            if (epicFree) return ""
+            val steam = steamPrice?.takeIf { PriceFormat.isKnownPrice(it) }
+            val gog = gogPrice?.takeIf { PriceFormat.isKnownPrice(it) }
+            return when {
+                steam == null && gog == null -> ""
+                gog == null -> steamCurrencyCode
+                steam == null -> gogCurrencyCode
+                gog < steam -> gogCurrencyCode
+                else -> steamCurrencyCode
+            }
+        }
 
-    val isFree: Boolean get() = epicFree || (hasPrice && cheapestPrice <= Deal.FREE_EPSILON)
+    /** Kept for existing callers; resolves to the winning store's code, never a losing store's. */
+    val currencyCode: String get() = cheapestCurrencyCode
+
+    val hasPrice: Boolean get() = cheapestPrice != null
+
+    val isFree: Boolean get() = epicFree || (cheapestPrice?.let { it <= Deal.FREE_EPSILON } == true)
 
     /** The store a star pressed on this row is attributed to. */
     val primaryStore: StoreId
@@ -97,6 +130,9 @@ data class EpicGiveaway(
 
     fun toDeal(): Deal? {
         val gameId = identity ?: return null
+        // An announced giveaway is not a live one, even when Epic published its regular price.
+        // Advertising it as FREE would hand out a badge the store cannot honour yet.
+        if (status == ScheduleStatus.UPCOMING) return null
         return Deal(
             id = "epic_${gameId.id}",
             title = title,

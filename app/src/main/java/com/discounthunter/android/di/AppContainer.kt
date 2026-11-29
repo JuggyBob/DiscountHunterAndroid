@@ -14,6 +14,7 @@ import com.discounthunter.android.data.net.HttpClient
 import com.discounthunter.android.data.repo.DealRepository
 import com.discounthunter.android.data.repo.GameDetailRepository
 import com.discounthunter.android.data.repo.SearchRepository
+import com.discounthunter.android.data.settings.DeviceRegion
 import com.discounthunter.android.data.settings.SettingsRepository
 import com.discounthunter.android.data.source.EpicSourceAdapter
 import com.discounthunter.android.data.source.GogSourceAdapter
@@ -21,6 +22,7 @@ import com.discounthunter.android.data.source.SteamSourceAdapter
 import com.discounthunter.android.data.store.StoreLinks
 import com.discounthunter.android.data.steam.SteamService
 import com.discounthunter.android.data.wishlist.WishlistRepository
+import com.discounthunter.android.diagnostics.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +31,7 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.File
 import java.time.Duration
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -117,6 +120,15 @@ class AppContainer(
     val settings: SettingsRepository = SettingsRepository(appContext)
 
     /**
+     * The one region for this process, derived once from the device locale.
+     *
+     * Every screen and the background worker read this same value. It is a `val` on the container
+     * rather than a setting-derived flow: a locale change is a device-level event, so there is no
+     * in-app toggle that could make two screens disagree about which country they fetched.
+     */
+    val region: DeviceRegion = DeviceRegion.fromLocale(Locale.getDefault())
+
+    /**
      * Today's exchange rates, shared by every screen.
      *
      * One instance app-wide, and it is warmed at startup rather than on first use: the whole point
@@ -144,7 +156,7 @@ class AppContainer(
      * happened. Mixing them would mean a diagnostic write could never be allowed to fail without
      * affecting the announcement decision.
      */
-    val alertStatusFile: File = File(appContext.filesDir, "alerts/status.json")
+    val alertStatusFile: File = File(appContext.filesDir, AlertStatusStore.FILE_RELATIVE_PATH)
 
     /** The store behind the background announcements. */
     val watchStateStore = WatchStateStore(watchStateFile)
@@ -199,7 +211,13 @@ class AppContainer(
         // Warm the rates in the background. Deliberately not awaited: launch must not wait on the
         // network, and a failure here leaves prices labelled in their own currency, which is a
         // usable fallback rather than a broken screen.
-        applicationScope.launch { fxRates.ensure() }
+        applicationScope.launch {
+            // A detached coroutine has nowhere to report a failure: without this catch a failed warm-up
+            // reaches the thread's default handler. Prices still render in their own currency, so a
+            // failure here is a degraded feature, not a reason to take the process down.
+            runCatching { fxRates.ensure() }
+                .onFailure { AppLog.w("Rates: the startup warm-up failed", it) }
+        }
 
         // The background check. Started here rather than only when the user opens Settings, so the
         // feature works from the moment it is enabled - the user's setting is the source of truth,
@@ -209,6 +227,11 @@ class AppContainer(
             if (enabled == true) {
                 AlertNotifier(appContext, fxRates).ensureChannels()
                 DealAlertScheduler.start(appContext)
+                // The periodic worker requires a network (it is a request, not a promise, and Doze
+                // defers it). The exact alarm is the punctual path; this start-up re-check is its
+                // companion, catching alarms that were lost while the app was closed. The worker's
+                // mutex and the delivery policy make it safe to run alongside either trigger.
+                DealAlertScheduler.enqueueNowIfStale(appContext, alertStatusFile)
             }
         }
     }

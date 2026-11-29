@@ -80,11 +80,15 @@ fun DealsScreen(
     // is the classic "this is a desktop layout wearing a phone hat" failure. The count is derived
     // from the available width so it degrades smoothly rather than switching at one magic size.
     //
+    // The threshold is a *cell* width, not a screen width: adding a column only pays for itself when
+    // the resulting cell is still wide enough to hold a card without overlap. At the 340 dp minimum
+    // the fixed 132 dp artwork, padding and gaps leave >=174 dp for the title/badge/price column.
+    //
     // The chrome stays *inside* the scroll either way: on a short landscape screen, pinning it would
     // cost more vertical room than the extra column buys back.
     val widthDp = LocalConfiguration.current.screenWidthDp
-    val columns = remember(widthDp) { (widthDp / GRID_COLUMN_DP).coerceIn(1, 3) }
-    val gutter = if (columns > 1) 12.dp else 0.dp
+    val columns = remember(widthDp) { columnCountFor(widthDp) }
+    val gutter = if (columns > 1) GRID_GUTTER_DP.dp else 0.dp
 
     // Extend the page as the user approaches its end. Paging is purely local: the whole feed is
     // already in memory, so this costs no network traffic.
@@ -145,7 +149,11 @@ fun DealsScreen(
                 columns = GridCells.Fixed(columns),
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(
+                    start = CONTENT_PADDING_DP.dp,
+                    end = CONTENT_PADDING_DP.dp,
+                    bottom = 24.dp,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(gutter),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -220,6 +228,9 @@ private fun DealFeedChrome(
 private interface DealListScope {
     fun item(key: String, content: @Composable () -> Unit)
 
+    /** A one-cell-wide state view that must not be squeezed into a single grid column. */
+    fun fullWidthItem(key: String, content: @Composable () -> Unit)
+
     fun <T> items(
         items: List<T>,
         key: (T) -> Any,
@@ -239,6 +250,13 @@ private fun LazyGridScope.dealListItems(
         scope = object : DealListScope {
             override fun item(key: String, content: @Composable () -> Unit) {
                 grid.item(key = key) { content() }
+            }
+
+            override fun fullWidthItem(key: String, content: @Composable () -> Unit) {
+                grid.item(
+                    key = key,
+                    span = { GridItemSpan(maxLineSpan) },
+                ) { content() }
             }
 
             override fun <T> items(
@@ -286,7 +304,7 @@ private fun dealListItems(
             )
         }
 
-        state.isLoading && state.deals.isEmpty() -> item(key = "loading") {
+        state.isLoading && state.deals.isEmpty() -> fullWidthItem(key = "loading") {
             Column {
                 repeat(3) { CardSkeleton() }
                 Box(
@@ -303,17 +321,20 @@ private fun dealListItems(
 
         state.deals.isEmpty() -> item(key = "empty") {
             val (title, message) = emptyCopy(state)
+            // With no stores enabled a "reset filters" action would be misleading: this state is
+            // not a failed filter, it is an empty selection.
+            val canReset = state.isFiltered && state.enabledStores.isNotEmpty()
             EmptyState(
                 title = title,
                 message = message,
                 icon = Icons.Outlined.FilterListOff,
-                actionLabel = if (state.isFiltered) {
+                actionLabel = if (canReset) {
                     stringResource(R.string.deals_filter_reset)
                 } else {
                     stringResource(R.string.deals_retry)
                 },
                 onAction = {
-                    if (state.isFiltered) viewModel.resetFilters() else viewModel.refresh()
+                    if (canReset) viewModel.resetFilters() else viewModel.refresh()
                 },
             )
         }
@@ -358,11 +379,13 @@ private fun dealListItems(
 /** Explains *why* the list is empty, in the user's terms. */
 @Composable
 private fun emptyCopy(state: DealsUiState): Pair<String, String> = when {
-    state.isFiltered ->
-        "No deals match" to "Try enabling more stores, lowering the discount threshold, or clearing the title filter."
+    // Checked first: an empty selection also counts as "filtered", so the old order made this
+    // copy unreachable and showed "No deals match" instead.
     state.enabledStores.isEmpty() ->
         "No stores selected" to "Enable at least one store in the filters to see deals."
-    state.selectedDate.isAfter(java.time.LocalDate.now()) ->
+    state.isFiltered ->
+        "No deals match" to "Try enabling more stores, lowering the discount threshold, or clearing the title filter."
+    state.selectedDate.isAfter(state.today) ->
         "Nothing scheduled" to "No giveaways are known for this day yet. Check Today for everything live."
     else ->
         "No deals loaded" to "Check your connection and pull down to refresh."
@@ -371,5 +394,29 @@ private fun emptyCopy(state: DealsUiState): Pair<String, String> = when {
 /** Number of rows from the end at which the next page is requested. */
 private const val PREFETCH_DISTANCE = 4
 
-/** Width one column of the deal grid needs before a second column is worth showing. */
-private const val GRID_COLUMN_DP = 420
+/** Horizontal content padding on each side of the grid. */
+private const val CONTENT_PADDING_DP = 16
+
+/** Gap between two deal columns. */
+private const val GRID_GUTTER_DP = 12
+
+/** Never add a column that would leave a cell narrower than this. */
+private const val MIN_CELL_DP = 340
+
+/** Upper bound: even a very wide display does not get an unreadable river of tiny cards. */
+private const val MAX_COLUMNS = 3
+
+/**
+ * The largest column count (1..[MAX_COLUMNS]) whose cells are at least [MIN_CELL_DP] wide.
+ *
+ * With `n` columns the usable width per cell is
+ * `(screenWidthDp - 2 * 16 - 12 * (n - 1)) / n`, so a column is only added at
+ * `n * MIN_CELL_DP + 2 * 16 + 12 * (n - 1)` dp: 724 dp for two columns (340 dp cells) and
+ * 1076 dp for three (340 dp cells). A 360 dp phone keeps one 328 dp cell, leaving 162 dp for the
+ * card's right column; a 900 dp tablet gets two 428 dp cells and an 800 dp landscape phone gets two
+ * 378 dp cells, all using the same horizontal arrangement.
+ */
+private fun columnCountFor(widthDp: Int): Int =
+    (MAX_COLUMNS downTo 2).firstOrNull { n ->
+        (widthDp - 2 * CONTENT_PADDING_DP - GRID_GUTTER_DP * (n - 1)) / n >= MIN_CELL_DP
+    } ?: 1

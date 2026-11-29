@@ -1,9 +1,12 @@
 package com.discounthunter.android.ui.deals
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -12,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
@@ -24,29 +26,30 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.discounthunter.android.core.model.Deal
 import com.discounthunter.android.core.model.FxRates
+import com.discounthunter.android.ui.components.ArtworkShape
 import com.discounthunter.android.ui.components.DiscountBadge
 import com.discounthunter.android.ui.components.NetworkArtwork
 import com.discounthunter.android.ui.components.PriceLine
 import com.discounthunter.android.ui.components.StoreBadge
 import com.discounthunter.android.ui.components.UpcomingBadge
-import androidx.compose.animation.core.Animatable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.draw.scale
-import com.discounthunter.android.ui.theme.Motion
 import com.discounthunter.android.ui.components.WishlistBadge
+import com.discounthunter.android.ui.theme.Motion
 
 /**
  * One deal in the feed.
@@ -60,6 +63,13 @@ import com.discounthunter.android.ui.components.WishlistBadge
  *
  * The artwork URL also comes only from this deal, so the image loader cannot pair a title with
  * somebody else's picture.
+ *
+ * ## One arrangement
+ *
+ * A true 50/50 split: the artwork fills the left half (16:9) and a weighted text column on the
+ * right holds the title, badges and price; the wishlist star and Get deal button sit bottom-right
+ * inside that column. Both children are weighted, so neither steals space from the other and the
+ * two halves stay balanced at any cell width.
  */
 @Composable
 fun DealCard(
@@ -91,79 +101,115 @@ fun DealCard(
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
         ) {
             NetworkArtwork(
                 candidates = listOf(deal.thumbUrl),
                 contentDescription = null,
                 modifier = Modifier
-                    .width(132.dp)
+                    .weight(1f)
                     .aspectRatio(16f / 9f),
-                shape = RoundedCornerShape(8.dp),
+                shape = ArtworkShape,
             )
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Text(
-                        text = deal.title.ifBlank { "Unknown title" },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    WishlistToggle(isSaved = isSaved, onToggle = onToggleWishlist, title = deal.title)
-                }
-
+                DealTitle(deal)
+                Spacer(Modifier.height(4.dp))
+                DealBadgeRow(deal = deal, isSaved = isSaved)
                 Spacer(Modifier.height(6.dp))
-
+                DealCardPrice(
+                    deal = deal,
+                    currencySymbol = currencySymbol,
+                    currencyCode = currencyCode,
+                    fx = fx,
+                )
+                Spacer(Modifier.height(8.dp))
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DiscountBadge(deal = deal)
-                    StoreBadge(store = deal.store, short = true)
-                    if (deal.isUpcoming) UpcomingBadge()
-                    if (isSaved) WishlistBadge()
-                }
-
-                // A free game already says so three times — a "FREE" badge, a "Free" price and a
-                // "Get it free" button — so the price line is dropped for those cards rather than
-                // repeating the one fact a fourth time. Discounted deals keep their prices.
-                if (!deal.isFree) {
-                    Spacer(Modifier.height(8.dp))
-                    PriceLine(
-                        salePrice = deal.salePrice,
-                        originalPrice = deal.normalPrice,
-                        currencySymbol = currencySymbol,
-                        isFree = false,
-                        // GOG quotes in dollars whatever region is asked for, so its rows are
-                        // converted rather than relabelled - the same rule the detail page uses, so
-                        // one game shows one number everywhere.
-                        currencyCode = deal.currencyCode,
-                        chosenCode = currencyCode,
-                        fx = fx,
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    FilledTonalButton(
-                        onClick = onGetDeal,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            horizontal = 16.dp,
-                            vertical = 6.dp,
-                        ),
-                    ) {
-                        Text(
-                            text = if (deal.isFree) "Get it free" else "Get deal",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
+                    WishlistToggle(isSaved = isSaved, onToggle = onToggleWishlist, title = deal.title)
+                    Spacer(Modifier.width(4.dp))
+                    DealGetButton(deal = deal, onClick = onGetDeal)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DealTitle(deal: Deal) {
+    Text(
+        text = deal.title.ifBlank { "Unknown title" },
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * Up to four badges share a row. A plain `Row` ellipsized the fourth ("UP…") as soon as a store
+ * name was long; `FlowRow` wraps it onto a second line with an explicit 4 dp line gap.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DealBadgeRow(deal: Deal, isSaved: Boolean) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        DiscountBadge(deal = deal)
+        StoreBadge(store = deal.store, short = true)
+        if (isSaved) WishlistBadge()
+        if (deal.isUpcoming) UpcomingBadge()
+    }
+}
+
+@Composable
+private fun DealCardPrice(
+    deal: Deal,
+    currencySymbol: String,
+    currencyCode: String,
+    fx: FxRates?,
+) {
+    // A free game already says so three times — a "FREE" badge, a "Free" price and a
+    // "Get it free" button — so the price line is dropped for those cards rather than
+    // repeating the one fact a fourth time. Discounted deals keep their prices.
+    if (!deal.isFree) {
+        Spacer(Modifier.height(8.dp))
+        PriceLine(
+            salePrice = deal.salePrice,
+            originalPrice = deal.normalPrice,
+            currencySymbol = currencySymbol,
+            isFree = false,
+            // GOG quotes in dollars whatever region is asked for, so its rows are
+            // converted rather than relabelled - the same rule the detail page uses, so
+            // one game shows one number everywhere.
+            currencyCode = deal.currencyCode,
+            chosenCode = currencyCode,
+            fx = fx,
+        )
+    }
+}
+
+@Composable
+private fun DealGetButton(deal: Deal, onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(
+            horizontal = 12.dp,
+            vertical = 6.dp,
+        ),
+    ) {
+        Text(
+            text = if (deal.isFree) "Get it free" else "Get deal",
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -247,6 +293,10 @@ fun DealCardCompact(
     leading: (@Composable () -> Unit)? = null,
     /** Rows whose subtitle carries two facts give it a second line rather than an ellipsis. */
     subtitleMaxLines: Int = 1,
+    /** Preview width; callers with tighter rows (the wishlist) can shrink it. */
+    thumbWidth: Dp = 104.dp,
+    /** Row alignment; callers aligning the title to the artwork's top edge can pass [Alignment.Top]. */
+    verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
 ) {
     Card(
         modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -256,15 +306,15 @@ fun DealCardCompact(
         Row(
             modifier = Modifier.padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = verticalAlignment,
         ) {
             NetworkArtwork(
                 candidates = listOf(thumbUrl),
                 contentDescription = null,
                 modifier = Modifier
-                    .width(104.dp)
+                    .width(thumbWidth)
                     .aspectRatio(16f / 9f),
-                shape = RoundedCornerShape(8.dp),
+                shape = ArtworkShape,
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(

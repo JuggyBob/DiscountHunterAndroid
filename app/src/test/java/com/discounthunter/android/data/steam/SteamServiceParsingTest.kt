@@ -1,15 +1,25 @@
 package com.discounthunter.android.data.steam
 
 import com.discounthunter.android.core.model.GameIdentity
+import com.discounthunter.android.core.model.PriceFormat
 import com.discounthunter.android.core.model.TrailerAction
 import com.discounthunter.android.core.model.TrailerKind
+import com.discounthunter.android.data.cache.CacheKeys
+import com.discounthunter.android.data.cache.PayloadCache
+import com.discounthunter.android.data.net.HttpClient
+import com.discounthunter.android.data.net.Outcome
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.io.IOException
 
 /**
  * Steam payload parsing.
@@ -204,6 +214,69 @@ class SteamServiceParsingTest {
         assertEquals(emptyList<String>(), details.genres)
         assertEquals(null, details.price)
         assertFalse(details.isFree)
+    }
+
+    @Test
+    fun `appdetails carries the real currency without a USD default`() {
+        val payload = """
+            {"$ELDEN_RING": {"success": true, "data": {
+              "name": "Pound Game",
+              "price_overview": {"final": 3999, "initial": 5999, "discount_percent": 33, "currency": "GBP"}
+            }}}
+        """.trimIndent()
+        val data = com.discounthunter.android.core.text.Json.parse(payload)!!
+
+        val details = service.parseAppDetails(identity, data.jsonObject["$ELDEN_RING"]!!.jsonObject["data"]!!.jsonObject)
+
+        assertEquals("GBP", details.price?.currency)
+    }
+
+    @Test
+    fun `a missing appdetails currency stays blank`() {
+        val payload = """
+            {"$ELDEN_RING": {"success": true, "data": {
+              "name": "No Code",
+              "price_overview": {"final": 3999, "initial": 5999, "discount_percent": 0}
+            }}}
+        """.trimIndent()
+        val data = com.discounthunter.android.core.text.Json.parse(payload)!!
+
+        val details = service.parseAppDetails(identity, data.jsonObject["$ELDEN_RING"]!!.jsonObject["data"]!!.jsonObject)
+
+        assertEquals("", details.price?.currency)
+        assertEquals("39.99", com.discounthunter.android.core.model.PriceFormat.priceWith(
+            details.price!!.finalPrice, "USD", details.price!!.currency, null,
+        ))
+    }
+
+    @Test
+    fun `a malformed price overview is ignored rather than read as zero`() {
+        val payload = """
+            {"$ELDEN_RING": {"success": true, "data": {
+              "name": "Broken Price",
+              "price_overview": {"final": "not-a-number", "initial": 5999, "discount_percent": 100, "currency": "USD"}
+            }}}
+        """.trimIndent()
+        val data = com.discounthunter.android.core.text.Json.parse(payload)!!
+
+        val details = service.parseAppDetails(identity, data.jsonObject["$ELDEN_RING"]!!.jsonObject["data"]!!.jsonObject)
+
+        assertNull("a non-finite final price must not become a free 0.00", details.price)
+    }
+
+    @Test
+    fun `a price overview missing either amount is ignored`() {
+        val payload = """
+            {"$ELDEN_RING": {"success": true, "data": {
+              "name": "Half Price",
+              "price_overview": {"final": 3999, "currency": "USD"}
+            }}}
+        """.trimIndent()
+        val data = com.discounthunter.android.core.text.Json.parse(payload)!!
+
+        val details = service.parseAppDetails(identity, data.jsonObject["$ELDEN_RING"]!!.jsonObject["data"]!!.jsonObject)
+
+        assertNull(details.price)
     }
 
     @Test
@@ -461,9 +534,76 @@ class SteamServiceParsingTest {
     }
 
     @Test
+    fun `a derived discount needs a positive price strictly below retail`() {
+        val free = buildSpecialsHtml(
+            """
+            <a href="#" data-ds-appid="999">
+              <span class="title">Free Row</span>
+              <div class="discount_original_price">$40.00</div>
+              <div class="discount_final_price">$0.00</div>
+            </a>
+            """.trimIndent(),
+        )
+        val inverted = buildSpecialsHtml(
+            """
+            <a href="#" data-ds-appid="998">
+              <span class="title">Inverted Row</span>
+              <div class="discount_original_price">$10.00</div>
+              <div class="discount_final_price">$20.00</div>
+            </a>
+            """.trimIndent(),
+        )
+
+        val freeDeal = service.parseSpecialsHtml(free).single()
+        assertEquals(0.0, freeDeal.savingsPercent, 0.001)
+        // Free is expressed through the price, which must still be a known amount.
+        assertTrue(freeDeal.isFree)
+
+        val invertedDeal = service.parseSpecialsHtml(inverted).single()
+        assertEquals(0.0, invertedDeal.savingsPercent, 0.001)
+        assertFalse(invertedDeal.isFree)
+    }
+
+    @Test
     fun `a row with neither price nor discount is skipped`() {
         val html = buildSpecialsHtml(
             """<a href="#" data-ds-appid="999"><span class="title">Broken</span><img src="x.jpg"></a>""",
+        )
+
+        assertTrue(service.parseSpecialsHtml(html).isEmpty())
+    }
+
+    @Test
+    fun `html rows carry no currency code and are never relabelled`() {
+        val html = buildSpecialsHtml(
+            """
+            <a href="#" data-ds-appid="1245620">
+              <span class="title">Elden Ring</span>
+              <div class="discount_pct">-33%</div>
+              <div class="discount_final_price">$39.99</div>
+            </a>
+            """.trimIndent(),
+        )
+
+        val deal = service.parseSpecialsHtml(html).single()
+
+        assertEquals("", deal.currencyCode)
+        assertEquals("39.99", com.discounthunter.android.core.model.PriceFormat.priceWith(
+            deal.salePrice, "EUR", deal.currencyCode, null,
+        ))
+    }
+
+    @Test
+    fun `a discount badge without a quoted price is not a deal`() {
+        // The old parser used 0.0 for a missing final price and kept the row because a discount
+        // badge existed — which produced a free-looking, price-less card.
+        val html = buildSpecialsHtml(
+            """
+            <a href="#" data-ds-appid="999">
+              <span class="title">No Price</span>
+              <div class="discount_pct">-50%</div>
+            </a>
+            """.trimIndent(),
         )
 
         assertTrue(service.parseSpecialsHtml(html).isEmpty())
@@ -493,7 +633,124 @@ class SteamServiceParsingTest {
         assertTrue(service.parseSpecialsHtml("   ").isEmpty())
     }
 
+    @Test
+    fun `free and free-to-play price text becomes a zero price`() {
+        val html = buildSpecialsHtml(
+            """
+            <a href="#" data-ds-appid="1245620">
+              <span class="title">Free To Play Game</span>
+              <div class="discount_final_price">Free to Play</div>
+            </a>
+            <a href="#" data-ds-appid="999">
+              <span class="title">Free Game</span>
+              <div class="discount_final_price">FREE</div>
+            </a>
+            """.trimIndent(),
+        )
+
+        val deals = service.parseSpecialsHtml(html)
+
+        assertEquals(2, deals.size)
+        assertTrue(deals.all { it.salePrice == 0.0 && it.isFree })
+        assertEquals("Free", PriceFormat.price(deals.first().salePrice, "$"))
+    }
+
+    @Test
+    fun `html rows carry the caller's currency label when they publish none`() {
+        val html = buildSpecialsHtml(
+            """
+            <a href="#" data-ds-appid="1245620">
+              <span class="title">Elden Ring</span>
+              <div class="discount_final_price">${'$'}39.99</div>
+            </a>
+            """.trimIndent(),
+        )
+
+        val labeled = service.parseSpecialsHtml(html, "EUR").single()
+        assertEquals("EUR", labeled.currencyCode)
+        assertEquals("\u20AC39.99", PriceFormat.priceWith(labeled.salePrice, "USD", labeled.currencyCode, null))
+        // No label supplied: a blank code stays blank rather than inventing USD.
+        assertEquals("", service.parseSpecialsHtml(html).single().currencyCode)
+    }
+
+    @Test
+    fun `raw row count includes price-less rows that parsing skips`() {
+        val rows = buildString {
+            repeat(30) {
+                append("""<a href="#" data-ds-appid="${1000 + it}"><span class="title">Paid $it</span>""")
+                append("""<div class="discount_final_price">USD 9.99</div></a>""")
+            }
+            repeat(70) {
+                append("""<a href="#" data-ds-appid="${2000 + it}"><span class="title">No Price $it</span></a>""")
+            }
+        }
+        val html = buildSpecialsHtml(rows)
+
+        assertEquals(100, service.rawSpecialsRowCount(html))
+        assertEquals(30, service.parseSpecialsHtml(html).size)
+    }
+
+    @Test
+    fun `featured categories keep price-less rows instead of dropping them`() = runTest {
+        val country = "US"
+        val service = offlineService("featured")
+        val payload = """
+            {"specials":{"items":[
+              {"id":111,"name":"No Price","discount_percent":100,"large_capsule_image":"a.jpg"},
+              {"id":222,"name":"Free Game","final_price":0,"discount_percent":100,"large_capsule_image":"b.jpg"},
+              {"id":333,"name":"Paid Game","final_price":3999,"original_price":5999,"discount_percent":33,"header_image":"c.jpg"}
+            ]},"top_sellers":{"items":[]}}
+        """.trimIndent()
+        service.cache.write(CacheKeys.steamFeatured(country), payload)
+
+        val result = service.service.fetchDeals(10, country, "USD") as Outcome.Success
+        val deals = result.value.associateBy { it.title }
+
+        assertEquals(3, deals.size)
+        val unknown = requireNotNull(deals["No Price"])
+        assertTrue(unknown.salePrice.isNaN())
+        assertFalse(unknown.hasKnownPrice)
+        assertFalse("a 100% badge without an amount is not free", unknown.isFree)
+        assertEquals("USD", unknown.currencyCode)
+        val free = requireNotNull(deals["Free Game"])
+        assertEquals(0.0, free.salePrice, 0.001)
+        assertTrue(free.isFree)
+        assertEquals(39.99, requireNotNull(deals["Paid Game"]).salePrice, 0.001)
+    }
+
+    @Test
+    fun `search hits keep the payload code or the caller's label`() = runTest {
+        val service = offlineService("search")
+        val payload = """
+            {"items":[
+              {"id":111,"name":"No Code Game","price":{"final":999}},
+              {"id":222,"name":"Pound Game","price":{"final":999,"currency":"GBP"}}
+            ]}
+        """.trimIndent()
+        service.cache.write(CacheKeys.steamSearch("code game", "US"), payload)
+        service.cache.write(CacheKeys.steamSearch("code game", "GB"), payload)
+
+        val labeled = (service.service.search("code game", "US", "EUR") as Outcome.Success).value
+        assertEquals("EUR", labeled.first { it.identity.id == "111" }.currencyCode)
+        // The store's own code always wins over the caller's label.
+        assertEquals("GBP", labeled.first { it.identity.id == "222" }.currencyCode)
+
+        val unlabeled = (service.service.search("code game", "GB") as Outcome.Success).value
+        assertEquals("", unlabeled.first { it.identity.id == "111" }.currencyCode)
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    /** A service whose network always fails; payloads are injected through its cache. */
+    private fun offlineService(name: String): ServiceAndCache {
+        val client = OkHttpClient.Builder().addInterceptor { throw IOException("offline") }.build()
+        val cache = PayloadCache(
+            File(System.getProperty("java.io.tmpdir"), "steam-$name-${System.nanoTime()}"),
+        )
+        return ServiceAndCache(SteamService(HttpClient(client, maxRetries = 0), cache), cache)
+    }
+
+    private data class ServiceAndCache(val service: SteamService, val cache: PayloadCache)
 
     /**
      * Exercises the "which app does this payload actually describe" rule.

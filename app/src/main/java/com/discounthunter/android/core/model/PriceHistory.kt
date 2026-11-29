@@ -7,6 +7,8 @@ data class PricePoint(
     /** Days since the epoch, so points sort and space correctly without a date library. */
     val epochDay: Long,
     val price: Double,
+    /** The currency the store quoted that day; blank when it did not say. */
+    val currencyCode: String = "",
 )
 
 /**
@@ -44,7 +46,9 @@ fun summarizePriceHistory(points: List<PricePoint>, today: Long): PriceHistorySu
     points.isEmpty() -> PriceHistorySummary.Empty
     points.size == 1 -> {
         val only = points.first()
-        PriceHistorySummary.Single(price = only.price, daysAgo = today - only.epochDay)
+        // A point dated after `today` is not "negative days ago": the most recent reading can be
+        // from a clock that ran ahead, so clamp it to today instead of printing a nonsensical age.
+        PriceHistorySummary.Single(price = only.price, daysAgo = maxOf(0L, today - only.epochDay))
     }
     else -> PriceHistorySummary.Chart
 }

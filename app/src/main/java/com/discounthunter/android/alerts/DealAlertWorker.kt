@@ -91,7 +91,7 @@ class DealAlertWorker(
             val wishlist = container.wishlist.entries.value
 
             val feed = container.deals.refreshFeed(
-                country = settings.steamCountry,
+                country = container.region.country,
                 // A larger feed than the app shows: a wishlisted game at a shallow discount would
                 // otherwise sit below the cut-off and never be seen.
                 limit = maxOf(settings.dealLimit, MINIMUM_DEAL_LIMIT),
@@ -122,9 +122,9 @@ class DealAlertWorker(
 
             val posted = notifier.announce(
                 detection = detection,
-                currencySymbol = settings.currencySymbol,
-                currencyCode = settings.currency.code,
+                currencyCode = container.region.currencyCode,
             )
+            val postedKeys = notifier.lastPostedKeys
 
             // The state is written when there is nothing to announce, and when what was announced
             // actually reached the user. If there was something to say and nothing could be
@@ -137,7 +137,24 @@ class DealAlertWorker(
                 previouslyInitialised = previous.initialised,
             )
             if (advance) {
-                store.save(detection.nextState)
+                // A count is not enough: if only some posts succeeded, the fingerprints of the
+                // undelivered ones must stay pending rather than being consumed along with them.
+                val saleKeys = detection.sales.map { it.identityKey }.toSet()
+                val freeKeys = detection.freeGames.map { it.identityKey }.toSet()
+                val partiallyDelivered = !postedKeys.containsAll(saleKeys + freeKeys)
+                val stateToSave = if (previous.initialised && partiallyDelivered) {
+                    AlertDeliveryPolicy.retainUndelivered(
+                        next = detection.nextState,
+                        previous = previous,
+                        saleKeys = saleKeys,
+                        freeKeys = freeKeys,
+                        postedKeys = postedKeys,
+                    )
+                } else {
+                    // Nothing to announce, or the first-run baseline: no discovery can be lost.
+                    detection.nextState
+                }
+                store.save(stateToSave)
             } else {
                 AppLog.w("Alerts: nothing could be posted, so the record was left for the next check")
             }

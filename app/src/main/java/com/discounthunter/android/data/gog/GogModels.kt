@@ -11,15 +11,17 @@ data class GogProduct(
     val title: String,
     val thumbUrl: String,
     val url: String,
+    /** NaN when the catalogue did not publish an amount — never replaced with a fabricated zero. */
     val price: Double,
+    /** NaN when the catalogue did not publish a regular price. */
     val basePrice: Double,
     val discountPercent: Double,
     /**
-     * The currency GOG actually quoted this in, taken from its own inalMoney.currency field.
+     * The currency GOG actually quoted this in, taken from its own `finalMoney.currency` field.
      *
-     * The catalogue endpoint ignores a currency query parameter and keeps answering in US
-     * dollars, so this is the only way to know the number is not already in the user's chosen
-     * currency. Blank when the payload did not say.
+     * Blank stays blank: the catalogue is not asked to re-quote, and a blank code is never relabelled
+     * with the user's chosen symbol. NaN prices and blank codes are both rendered honestly by
+     * [com.discounthunter.android.core.model.PriceFormat].
      */
     val currencyCode: String = "",
 ) {

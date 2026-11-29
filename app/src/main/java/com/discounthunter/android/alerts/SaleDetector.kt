@@ -59,9 +59,15 @@ object SaleDetector {
         val sales = mutableListOf<SaleAlert>()
         val freeGames = mutableListOf<FreeGameAlert>()
 
+        // An upcoming Epic giveaway is an announcement, not a claimable offer: its price is a
+        // placeholder and it must not be reported as free (or as a sale). A deal whose price was
+        // never published is likewise not evidence of anything. Filtering once here keeps both
+        // paths below consistent, and leaves announced/fingerprint state untouched for such deals.
+        val claimable = deals.filter { !it.isUpcoming && it.hasKnownPrice }
+
         // ---- wishlist games that have started being discounted ----
         for (entry in wishlist) {
-            val deal = deals.firstOrNull { matches(entry, it) } ?: continue
+            val deal = claimable.firstOrNull { matches(entry, it) } ?: continue
 
             if (deal.isFree) {
                 // A free game is announced by the free-game path below, which covers wishlisted
@@ -102,7 +108,7 @@ object SaleDetector {
         }
 
         // ---- games that have become free ----
-        for (deal in deals) {
+        for (deal in claimable) {
             if (!deal.isFree) continue
             val key = deal.id
             if (!seenFree.add(key)) continue

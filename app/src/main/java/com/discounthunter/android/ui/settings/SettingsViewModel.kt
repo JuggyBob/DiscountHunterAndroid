@@ -1,8 +1,12 @@
 package com.discounthunter.android.ui.settings
 
+import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,7 +16,6 @@ import com.discounthunter.android.alerts.AlertStatusStore
 import com.discounthunter.android.alerts.DealAlertScheduler
 import com.discounthunter.android.core.model.StoreId
 import com.discounthunter.android.data.settings.AppSettings
-import com.discounthunter.android.data.settings.CurrencyCode
 import com.discounthunter.android.data.settings.SettingsRepository
 import com.discounthunter.android.data.settings.ThemeMode
 import com.discounthunter.android.di.AppContainer
@@ -28,11 +31,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -84,6 +88,13 @@ data class SettingsUiState(
      * the app, but the user can only fix it if they are told.
      */
     val batteryUnrestricted: Boolean = true,
+    /**
+     * True when the app may schedule exact alarms (API 31+).
+     *
+     * Without this, hourly checks can be deferred by several hours on modern Android, so alerts
+     * arrive late or not at all. Below API 31 exact alarms are always allowed.
+     */
+    val exactAlarmsAllowed: Boolean = true,
 )
 
 /**
@@ -100,6 +111,7 @@ class SettingsViewModel(
 ) : ViewModel() {
 
     private val cacheSize = MutableStateFlow(-1L)
+    private var measureJob: Job? = null
     private val clearing = MutableStateFlow(false)
     private val deleting = MutableStateFlow(false)
     private val detectedApps = MutableStateFlow(StoreId.MAJOR.associateWith { false })
@@ -107,6 +119,7 @@ class SettingsViewModel(
     private val alertStatus = MutableStateFlow<AlertRunStatus?>(null)
     private val nextCheckAt = MutableStateFlow<Long?>(null)
     private val batteryUnrestricted = MutableStateFlow(true)
+    private val exactAlarmsAllowed = MutableStateFlow(true)
 
     /**
      * The updater.
@@ -157,9 +170,10 @@ class SettingsViewModel(
         settingsRepository.settings,
         detectedApps,
         localFlags,
-        batteryUnrestricted,
+        // `combine` has typed overloads up to five flows, so the two device flags travel together.
+        combine(batteryUnrestricted, exactAlarmsAllowed) { battery, exact -> battery to exact },
         nextCheckAt,
-    ) { settings, apps, flags, battery, nextCheck ->
+    ) { settings, apps, flags, deviceFlags, nextCheck ->
         SettingsUiState(
             settings = settings,
             cacheSizeBytes = flags.cacheSize,
@@ -169,7 +183,8 @@ class SettingsViewModel(
             notificationsAllowed = flags.notificationsAllowed,
             alertStatus = flags.alertStatus,
             nextCheckAt = nextCheck,
-            batteryUnrestricted = battery,
+            batteryUnrestricted = deviceFlags.first,
+            exactAlarmsAllowed = deviceFlags.second,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -178,16 +193,25 @@ class SettingsViewModel(
     )
 
     init {
-        settingsRepository.settings
-            .onEach { measureCache() }
-            .launchIn(viewModelScope)
+        // Cache size does not depend on any preference. Measuring on every settings emission walked
+        // both directories over and over (and overlapped the walks on a busy feed), so measure once
+        // here and again only after an action that actually changes the cache.
+        measureCache()
         refreshStoreApps()
         refreshNotificationPermission()
+        refreshExactAlarmPermission()
         refreshAlertDiagnostics()
         // The worker can finish while this screen is open. The process-wide flow means the status
         // line updates then, without the user having to leave and come back.
         viewModelScope.launch {
             AlertStatusStore.latest.collect { status -> alertStatus.value = status }
+        }
+        // Opt-in launch-time update check. The controller's automatic entry point fetches metadata
+        // only and records an AUTOMATIC trigger; it never downloads or installs anything.
+        viewModelScope.launch {
+            if (settingsRepository.settings.first().autoCheckUpdates) {
+                updateController.checkForUpdates()
+            }
         }
     }
 
@@ -195,14 +219,31 @@ class SettingsViewModel(
 
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settingsRepository.setThemeMode(mode) }
 
-    fun setCurrency(currency: CurrencyCode) =
-        viewModelScope.launch { settingsRepository.setCurrency(currency) }
+    /** Opts in or out of the launch-time update check. A check never downloads on its own. */
+    fun setAutoCheckUpdates(enabled: Boolean) =
+        viewModelScope.launch { settingsRepository.setAutoCheckUpdates(enabled) }
+
+    /**
+     * Remembers that this release's prompt was declined, so it is not shown again for the same tag.
+     * A blank tag clears the marker.
+     */
+    fun setDismissedUpdateVersion(tag: String?) =
+        viewModelScope.launch { settingsRepository.setDismissedUpdateVersion(tag) }
+
+    fun setAccentColor(argb: Int?) =
+        viewModelScope.launch { settingsRepository.setAccentColor(argb) }
+
+    fun resetAccentColor() =
+        viewModelScope.launch { settingsRepository.setAccentColor(null) }
+
+    fun setFontFamily(id: String) =
+        viewModelScope.launch { settingsRepository.setFontFamily(id) }
 
     fun setStoreEnabled(store: StoreId, enabled: Boolean) = viewModelScope.launch {
-        val existing = uiState.value.settings.enabledStores
-        settingsRepository.setEnabledStores(
-            if (enabled) existing + store else existing - store,
-        )
+        // The read-modify-write must happen atomically in the repository. Reading uiState here used
+        // a snapshot that could be up to five seconds stale, so a quick toggle or a return to the
+        // screen could write back an old selection and silently undo the change.
+        settingsRepository.setStoreEnabled(store, enabled)
     }
 
     fun setDealLimit(limit: Int) = viewModelScope.launch { settingsRepository.setDealLimit(limit) }
@@ -255,6 +296,23 @@ class SettingsViewModel(
     }
 
     /**
+     * Re-reads whether exact alarms are allowed (API 31+).
+     *
+     * Below API 31 exact alarms are always permitted, so the flag stays true. Reading the platform
+     * is best-effort: a device that throws here must not take the Settings screen down with it.
+     */
+    fun refreshExactAlarmPermission() {
+        exactAlarmsAllowed.value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                val alarmManager = container.appContext.getSystemService(AlarmManager::class.java)
+                alarmManager?.canScheduleExactAlarms() ?: true
+            }.getOrDefault(true)
+        } else {
+            true
+        }
+    }
+
+    /**
      * Re-reads the last background check, the next alarm and the device's battery policy.
      *
      * Called when the screen appears, on resume (the user may have changed a system setting while
@@ -303,6 +361,27 @@ class SettingsViewModel(
         runCatching { context.startActivity(details) }
     }
 
+    /**
+     * Opens the system screen where the user allows exact alarms for this app (API 31+).
+     *
+     * Android cannot grant this from the app, so the user makes the decision in system settings.
+     * The URI identifies this package; if the manufacturer hid the screen, the app's own details
+     * page is the fallback.
+     */
+    fun openExactAlarmSettings() {
+        val context = container.appContext
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val exact = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                .setData(Uri.parse("package:" + context.packageName))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(exact) }.isSuccess) return
+        }
+        val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            .setData(Uri.fromParts("package", context.packageName, null))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(details) }
+    }
+
     // ------------------------------------------------------------------ updates
 
     /** Checks the official release feed for a newer version. */
@@ -321,7 +400,7 @@ class SettingsViewModel(
      * permission is missing and the user was sent to grant it, or the installer could not be
      * started at all.
      */
-    fun installUpdate(): InstallOutcome {
+    suspend fun installUpdate(): InstallOutcome {
         val state = updateController.state.value
         val file = (state as? UpdateState.ReadyToInstall)?.file
             ?: return InstallOutcome.NothingToInstall
@@ -350,9 +429,16 @@ class SettingsViewModel(
 
     fun clearCache() = viewModelScope.launch {
         clearing.value = true
-        container.clearCaches()
-        clearing.value = false
-        measureCache()
+        try {
+            container.clearCaches()
+        } finally {
+            // A failed clear must not leave the button disabled forever or the size stale. The
+            // screen posts its "cache cleared" snackbar from the true -> false transition of
+            // isClearingCache, so restoring the flag here (and re-measuring) keeps that working on
+            // both the success and the failure path. The snackbar itself stays in the UI layer.
+            clearing.value = false
+            measureCache()
+        }
     }
 
     /**
@@ -365,9 +451,16 @@ class SettingsViewModel(
      */
     fun deleteAllData() = viewModelScope.launch {
         deleting.value = true
-        container.deleteAllData()
-        measureCache()
-        deleting.value = false
+        try {
+            container.deleteAllData()
+        } finally {
+            // A failed write must not leave the button disabled forever or the size stale. The
+            // repository's safe edit lets the container reach its alert re-arm even on a bad write;
+            // re-reading diagnostics here keeps the screen honest about the resulting schedule.
+            measureCache()
+            refreshAlertDiagnostics()
+            deleting.value = false
+        }
     }
 
     /** Re-probes which store apps are installed; called whenever the screen is shown. */
@@ -383,9 +476,16 @@ class SettingsViewModel(
      */
     fun exportLogs(context: Context) {
         viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) { AppLog.export(context) }
-            AppLog.i("Exported diagnostics: ${file.name}, ${file.length()} bytes")
-            shareReport(context, file)
+            // Fire-and-forget: a failure here used to be swallowed by the detached launch, leaving
+            // the user with no report and no clue why. Log it instead. shareReport already catches
+            // its own share-sheet errors, so this covers export/IO failures too.
+            runCatching {
+                val file = withContext(Dispatchers.IO) { AppLog.export(context) }
+                AppLog.i("Exported diagnostics: ${file.name}, ${file.length()} bytes")
+                shareReport(context, file)
+            }.onFailure { error ->
+                AppLog.e("Could not export diagnostics", error)
+            }
         }
     }
 
@@ -410,8 +510,17 @@ class SettingsViewModel(
         }
     }
 
+    /** Re-measures the cache on demand, e.g. when the Storage section is opened again. */
+    fun refreshCacheSize() = measureCache()
+
+    /**
+     * Single-flight so a burst of actions cannot start several overlapping directory walks. A new
+     * request cancels any queued measurement; a walk already in progress finishes before the new
+     * one can publish its value.
+     */
     private fun measureCache() {
-        viewModelScope.launch { cacheSize.value = container.cacheSizeBytes() }
+        measureJob?.cancel()
+        measureJob = viewModelScope.launch { cacheSize.value = container.cacheSizeBytes() }
     }
 
     private companion object {
@@ -424,7 +533,9 @@ fun formatBytes(bytes: Long): String = when {
     bytes < 0 -> "…"
     bytes == 0L -> "Empty"
     bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${(bytes / 1024.0).let { String.format("%.1f", it) }} KB"
-    bytes < 1024L * 1024 * 1024 -> "${(bytes / (1024.0 * 1024.0)).let { String.format("%.1f", it) }} MB"
-    else -> "${(bytes / (1024.0 * 1024.0 * 1024.0)).let { String.format("%.2f", it) }} GB"
+    // Force a locale with a decimal point: a device set to a comma-decimal locale would otherwise
+    // render sizes like "1,5 MB", which is inconsistent everywhere else in the app.
+    bytes < 1024 * 1024 -> "${(bytes / 1024.0).let { String.format(Locale.US, "%.1f", it) }} KB"
+    bytes < 1024L * 1024 * 1024 -> "${(bytes / (1024.0 * 1024.0)).let { String.format(Locale.US, "%.1f", it) }} MB"
+    else -> "${(bytes / (1024.0 * 1024.0 * 1024.0)).let { String.format(Locale.US, "%.2f", it) }} GB"
 }

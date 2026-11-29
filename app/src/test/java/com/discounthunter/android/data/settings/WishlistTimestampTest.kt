@@ -1,5 +1,7 @@
 package com.discounthunter.android.data.settings
 
+import com.discounthunter.android.data.wishlist.normalizeAddedAt
+import com.discounthunter.android.ui.wishlist.addedLabelFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,8 +48,40 @@ class WishlistTimestampTest {
     @Test
     fun `the long reader still accepts smaller values written by older builds`() {
         // A wishlist written by a build that stored seconds instead of millis must not crash or
-        // vanish; it just reads back as-is.
+        // vanish; the display layer normalises it to the equivalent instant.
         assertEquals(1_735_689_600L, "1735689600".toLongOrNull())
         assertEquals(42L, "42".toLongOrNull())
+    }
+
+    @Test
+    fun `a legacy seconds timestamp is normalised to millis`() {
+        val seconds = 1_735_689_600L
+        assertEquals(now, normalizeAddedAt(seconds, now))
+        assertEquals("Added today", addedLabelFor(seconds, now))
+    }
+
+    @Test
+    fun `a future timestamp reads as today`() {
+        val future = now + 86_400_000L
+        assertEquals(now, normalizeAddedAt(future, now))
+        assertEquals("Added today", addedLabelFor(future, now))
+    }
+
+    @Test
+    fun `a missing timestamp gets a neutral label`() {
+        assertEquals(0L, normalizeAddedAt(0L, now))
+        assertEquals(0L, normalizeAddedAt(-1L, now))
+        assertEquals("", addedLabelFor(0L, now))
+        assertEquals("", addedLabelFor(-1L, now))
+    }
+
+    @Test
+    fun `normal millisecond timestamps keep their relative labels`() {
+        val day = 24L * 60 * 60 * 1000
+        assertEquals("Added today", addedLabelFor(now - 1_000L, now))
+        assertEquals("Added yesterday", addedLabelFor(now - day, now))
+        assertEquals("Added 3 days ago", addedLabelFor(now - 3 * day, now))
+        assertEquals("Added 1 month ago", addedLabelFor(now - 30 * day, now))
+        assertEquals("Added 2 months ago", addedLabelFor(now - 60 * day, now))
     }
 }

@@ -96,8 +96,14 @@ class AlertStatusStore(
             val temp = File(file.parentFile, "${file.name}.tmp")
             temp.writeText(AlertStatusCodec.serialize(status))
             if (!temp.renameTo(file)) {
-                file.writeText(AlertStatusCodec.serialize(status))
-                temp.delete()
+                // Some filesystems refuse an atomic replace when the destination exists. Writing
+                // the original in place here could leave a half-written record after a crash.
+                // Delete first and then move the complete sibling instead: a crash in the small
+                // gap leaves no record, which reads as "no check yet" — the safe direction.
+                runCatching { file.delete() }
+                if (!temp.renameTo(file)) {
+                    runCatching { temp.delete() }
+                }
             }
         }.onSuccess {
             // Published immediately so an open Settings screen updates without being reopened.
@@ -108,6 +114,9 @@ class AlertStatusStore(
     }
 
     companion object {
+
+        /** Shared with the scheduler's start-up staleness check. */
+        const val FILE_RELATIVE_PATH = "alerts/status.json"
 
         private val _latest = MutableStateFlow<AlertRunStatus?>(null)
 
