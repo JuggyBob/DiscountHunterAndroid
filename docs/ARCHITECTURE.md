@@ -30,9 +30,9 @@ A map of the codebase for people about to change it. For *why* things are the wa
         └──────────────────────────────────────────────┘
 ```
 
-The rule that shapes everything: **`core/` has no Android dependencies**. Models, title matching,
-price formatting and currency conversion all live there as plain functions, which is why 334 unit
-tests need no emulator and no Robolectric.
+The rule that shapes everything: **`core/` has no Android dependencies**. Models, title matching
+and price formatting all live there as plain functions, which is why 666 unit tests need no emulator
+and no Robolectric.
 
 ## Packages
 
@@ -40,11 +40,12 @@ tests need no emulator and no Robolectric.
 
 | Path | Contents |
 |------|----------|
-| `core/model/` | `Deal`, `GameDetail`, `StoreOffer`, `SearchResult`, `WishlistEntry`, `GameIdentity`, `PriceFormat`, `FxRates`, `summarizePriceHistory` |
+| `core/model/` | `Deal`, `GameDetail`, `StoreOffer`, `SearchResult`, `WishlistEntry`, `GameIdentity`, `PriceFormat`, `FxRates` (inert compatibility shim), `summarizePriceHistory` |
 | `core/text/` | `TitleKey` (normalised titles), `TextTools` (HTML stripping, requirements cleanup) |
 
-`FxRates` is the only class here that touches the network. It is deliberately standalone: a rate
-fetch that fails must never take prices with it, so it is impossible for one to break anything else.
+`FxRates` is retained only for source compatibility after conversion was removed. It fetches
+nothing, returns amounts unchanged and can never gate a price: every price is shown in the currency
+the store actually quoted. See `PriceFormat` for the rendering rule.
 
 ### `data/` — everything that knows about the outside world
 
@@ -100,8 +101,8 @@ critical bug.
 
 ## Invariants worth knowing before you change anything
 
-These are documented in full in [`../CONTRIBUTING.md`](../CONTRIBUTING.md#things-that-are-load-bearing),
-but briefly:
+These are documented in full in [`../DEV_NOTES.md`](../DEV_NOTES.md) and
+[`ENGINEERING.md`](ENGINEERING.md), but briefly:
 
 1. **Lazy-list keys are store-native ids, never list positions.** Duplicate keys crash Compose
    mid-layout; a positional key makes rows swap content when the list reorders.
@@ -109,8 +110,9 @@ but briefly:
    the right key.
 3. **Media is shown only for positively verified identities.** "Probably the same game" is how one
    game's screenshots end up under another's title.
-4. **Prices are converted, never relabelled.** A foreign amount under a different symbol is a
-   different price.
+4. **Prices are never converted or relabelled.** The region setting chooses which storefront is
+   queried; each price is shown in the currency the store quoted. An unknown amount reads
+   "Price unavailable" and never wins "Best".
 5. **Parsing runs off the main thread**, always, via an injected `CoroutineDispatcher`.
 6. **Motion tokens live in `ui/theme/Motion.kt`.** No hard-coded durations in screens.
 

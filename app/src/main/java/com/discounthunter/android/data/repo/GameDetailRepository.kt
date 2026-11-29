@@ -1,9 +1,9 @@
 package com.discounthunter.android.data.repo
 
+import com.discounthunter.android.core.model.EpicGiveaway
 import com.discounthunter.android.core.model.GameDetail
 import com.discounthunter.android.core.model.GameIdentity
 import com.discounthunter.android.core.model.GameReference
-import com.discounthunter.android.core.model.Deal
 import com.discounthunter.android.core.model.PriceOverview
 import com.discounthunter.android.core.model.ScheduleStatus
 import com.discounthunter.android.core.model.Screenshot
@@ -13,6 +13,7 @@ import com.discounthunter.android.core.model.Trailer
 import com.discounthunter.android.core.text.TextTools
 import com.discounthunter.android.core.text.TitleMatcher
 import com.discounthunter.android.data.epic.EpicService
+import com.discounthunter.android.data.gog.GogGameDetails
 import com.discounthunter.android.data.gog.GogProduct
 import com.discounthunter.android.data.net.valueOrNull
 import com.discounthunter.android.data.source.EpicSource
@@ -21,6 +22,7 @@ import com.discounthunter.android.data.source.SteamSource
 import com.discounthunter.android.data.steam.SteamAppDetails
 import kotlinx.coroutines.async
 import kotlinx.coroutines.supervisorScope
+import java.util.Locale
 
 /**
  * Assembles one game's detail page from every store that can be reached.
@@ -60,10 +62,37 @@ class GameDetailRepository(
         const val MAX_ABOUT_CHARS = 14_000
         const val PAGE_SCREENSHOT_HINT = 6
 
-        /** Free first, then cheapest; ties broken by store so the order is stable. */
-        val OFFER_ORDER: Comparator<StoreOffer> =
-            compareBy({ if (it.price <= Deal.FREE_EPSILON) 0 else 1 }, { it.price }, { it.store.ordinal })
+        /**
+         * Known prices first (free before paid), then currency band, then cheapest inside that band,
+         * then store for stability.
+         *
+         * An offer whose price was never published carries NaN. It must never win a "best offer"
+         * comparison or a per-store dedupe; it is kept only so the store still appears in the table.
+         * Raw amounts are only comparable inside one currency, so the code is the higher-order key —
+         * exactly the banding the deal list uses. Nothing is converted.
+         */
+        val OFFER_ORDER: Comparator<StoreOffer> = compareBy<StoreOffer>(
+            { if (it.hasKnownPrice) 0 else 1 },
+            { if (it.isFree) 0 else 1 },
+            { it.currencyCode.trim().uppercase(Locale.US) },
+            { if (it.hasKnownPrice) it.price else Double.MAX_VALUE },
+            { it.store.ordinal },
+        )
     }
+
+    /**
+     * The cheapest live offer with a real quoted price, or null when no store published one.
+     *
+     * This is the price-only counterpart of [load]: it reuses exactly the same native and
+     * cross-store price branches (and therefore the same proof rules), but skips the expensive
+     * media fetches. A wishlist row that did not appear in the deal feed uses this to show a real
+     * price instead of "unavailable". Per-game failures are the caller's responsibility; a null
+     * answer simply means "no price could be established".
+     */
+    suspend fun livePriceFor(reference: GameReference, country: String): StoreOffer? =
+        load(reference, country, includeMedia = false)
+            .bestOffer()
+            ?.takeIf { it.hasKnownPrice }
 
     /**
      * Loads everything known about the game behind [reference].
@@ -71,8 +100,15 @@ class GameDetailRepository(
      * Never throws for a partial answer: a title with no Steam app, no screenshots and no trailer
      * still returns a usable page, and unreachable stores simply do not appear in
      * [GameDetail.sources].
+     *
+     * @param includeMedia false keeps only the price branches — used by [livePriceFor], where a
+     * store-page scrape would cost a large download for information the row never displays.
      */
-    suspend fun load(reference: GameReference, country: String): GameDetail = supervisorScope {
+    suspend fun load(
+        reference: GameReference,
+        country: String,
+        includeMedia: Boolean = true,
+    ): GameDetail = supervisorScope {
         val accepted = LinkedHashSet<GameIdentity>()
         if (reference.identity.isUsable) accepted += reference.identity
 
@@ -88,6 +124,18 @@ class GameDetailRepository(
         if (reference.fallbackUrl.isNotBlank()) storeUrls[reference.store] = reference.fallbackUrl
 
         val offers = mutableListOf<StoreOffer>()
+
+        // The region-scoped Epic feed can be consulted from two places within one load — the native
+        // Epic branch and the cross-store Epic fallback. Fetch it at most once and share the exact
+        // same snapshot with both, so a single load forwards the country to the feed exactly once.
+        var epicFeedCache: List<EpicGiveaway>? = null
+        suspend fun epicGiveaways(): List<EpicGiveaway> {
+            val cached = epicFeedCache
+            if (cached != null) return cached
+            val loaded = epic.fetchFreeGames(country).valueOrNull().orEmpty()
+            epicFeedCache = loaded
+            return loaded
+        }
 
         // ---- native store: no title matching involved, the id is authoritative ----
         var resolvedTitle = reference.title
@@ -137,8 +185,9 @@ class GameDetailRepository(
                     offers += steamOffer(details)
 
                     // Steam's JSON API publishes no playable trailer for newer titles, and sometimes
-                    // no screenshots at all, so the store page fills those gaps.
-                    if (needsStorePage(details)) {
+                    // no screenshots at all, so the store page fills those gaps. A price-only load
+                    // skips this large scrape: the row never renders media.
+                    if (includeMedia && needsStorePage(details)) {
                         val page = steam.fetchPageDetails(reference.identity)
                         if (page.hasContent) {
                             sources += "Steam store page"
@@ -159,13 +208,14 @@ class GameDetailRepository(
 
             StoreId.GOG -> {
                 // The slug came from a GOG row, so it is authoritative — but the page's own title is
-                // still checked, because a slug can have been retired and re-used.
-                val pageTitle = gog.probePageTitle(reference.identity.id)
+                // still checked, because a slug can have been retired and re-used. A price-only load
+                // skips that page download entirely: its offer comes from the catalogue below.
+                val pageTitle = if (includeMedia) gog.probePageTitle(reference.identity.id) else ""
                 if (pageTitle.isNotBlank() &&
                     (TitleMatcher.isSameGame(reference.title, pageTitle) ||
                         TitleMatcher.isSameGame(resolvedTitle, pageTitle))
                 ) {
-                    val details = gog.fetchGameDetails(reference.identity)
+                    val details = if (includeMedia) gog.fetchGameDetails(reference.identity) else GogGameDetails()
                     if (details.hasContent) {
                         accepted += reference.identity
                         resolvedTitle = pageTitle
@@ -184,7 +234,8 @@ class GameDetailRepository(
                 }
                 // A GOG product price is needed for the offers table.
                 gog.search(resolvedTitle, 6).valueOrNull().orEmpty()
-                    .firstOrNull { it.identity.id == reference.identity.id }
+                    .filter { it.identity.id == reference.identity.id }
+                    .let { bestGogProduct(it) }
                     ?.let { product ->
                         offers += gogOffer(product)
                         if (heroUrl.isBlank()) heroUrl = product.thumbUrl
@@ -192,7 +243,7 @@ class GameDetailRepository(
             }
 
             StoreId.EPIC -> {
-                val giveaway = epic.fetchFreeGames().valueOrNull().orEmpty()
+                val giveaway = epicGiveaways()
                     .firstOrNull { it.slug == reference.identity.id }
                 if (giveaway != null) {
                     accepted += reference.identity
@@ -238,11 +289,11 @@ class GameDetailRepository(
                 storeUrls[StoreId.STEAM] = steam.storeUrl(match.identity)
 
                 val detailsDeferred = async { steam.fetchAppDetails(match.identity, country).valueOrNull() }
-                val pageDeferred = async { steam.fetchPageDetails(match.identity) }
+                val pageDeferred = if (includeMedia) async { steam.fetchPageDetails(match.identity) } else null
                 val gogMatchDeferred = async { findGogProduct(searchTerm) }
 
                 val details = detailsDeferred.await()
-                val page = pageDeferred.await()
+                val page = pageDeferred?.await()
                 val gogProduct = gogMatchDeferred.await()
 
                 if (details != null && details.hasContent) {
@@ -262,7 +313,7 @@ class GameDetailRepository(
                     }
                     offers += steamOffer(details)
                 }
-                if (page.hasContent) {
+                if (page != null && page.hasContent) {
                     crossScreenshots += page.screenshots
                     crossTrailers += page.trailers
                     if (minimumRequirements.isBlank()) {
@@ -290,7 +341,7 @@ class GameDetailRepository(
                 storeUrls[StoreId.GOG] = gog.pageUrl(product.identity)
                 offers += gogOffer(product)
 
-                val details = gog.fetchGameDetails(product.identity)
+                val details = if (includeMedia) gog.fetchGameDetails(product.identity) else GogGameDetails()
                 if (details.hasContent) {
                     crossScreenshots += details.screenshots
                     crossTrailers += details.trailers
@@ -310,7 +361,7 @@ class GameDetailRepository(
         }
 
         if (verified.none { it == StoreId.EPIC } && searchTerm.isNotBlank()) {
-            val giveaway = epic.fetchFreeGames().valueOrNull().orEmpty()
+            val giveaway = epicGiveaways()
                 .firstOrNull { TitleMatcher.isSameGame(searchTerm, it.title) }
             val giveawayIdentity = giveaway?.identity
             if (giveaway != null && giveawayIdentity != null) {
@@ -340,24 +391,21 @@ class GameDetailRepository(
             .distinctBy { it.name to it.kind }
             .take(MAX_TRAILERS)
 
-        if (offers.isEmpty() && reference.fallbackUrl.isNotBlank()) {
-            offers += StoreOffer(
-                store = reference.store,
-                price = 0.0,
-                retailPrice = 0.0,
-                savingsPercent = 0.0,
-                url = reference.fallbackUrl,
-            )
-        }
+        // No synthetic zero-price row is added when a store answered without a price. A row that
+        // claims "Free" when nobody quoted a price is the exact lie this region-only model removes;
+        // an empty offers table is an honest "no price available" answer.
 
-        // One row per store, cheapest wins.
+        // One row per store, cheapest known price wins.
         //
         // The same store can legitimately be added twice — the native branch adds an offer even
         // when its title probe failed, and cross-store enrichment adds another when the title
         // matches — which rendered two identical "Where to buy" boxes for a single shop.
         val dedupedOffers = offers
             .groupBy { it.store }
-            .map { (_, rows) -> rows.minWithOrNull(OFFER_ORDER) ?: rows.first() }
+            .mapNotNull { (_, rows) ->
+                val known = rows.filter { it.hasKnownPrice }
+                (if (known.isNotEmpty()) known else rows).minWithOrNull(OFFER_ORDER)
+            }
             .sortedWith(OFFER_ORDER)
 
         val finalTitle = resolvedTitle.ifBlank { reference.title.ifBlank { "Game details" } }
@@ -411,20 +459,34 @@ class GameDetailRepository(
         } else {
             gog.search(title, 6).valueOrNull().orEmpty()
                 .filter { TitleMatcher.isSameGame(title, it.title) }
-                .maxByOrNull { TitleMatcher.similarity(title, it.title) }
+                .let { bestGogProduct(it) }
         }
 
     private fun steamOffer(details: SteamAppDetails): StoreOffer {
         val price = details.price
         return StoreOffer(
             store = StoreId.STEAM,
-            price = if (details.isFree) 0.0 else price?.finalPrice ?: 0.0,
-            retailPrice = price?.initialPrice ?: 0.0,
+            // NaN when Steam published no price: never a fabricated free row.
+            price = if (details.isFree) 0.0 else price?.finalPrice ?: Double.NaN,
+            retailPrice = price?.initialPrice ?: Double.NaN,
             savingsPercent = price?.discountPercent?.toDouble()
                 ?: if (details.isFree) 100.0 else 0.0,
             url = details.storeUrl,
+            // appdetails reports its own code; blank stays blank rather than assuming USD.
+            currencyCode = price?.currency.orEmpty(),
         )
     }
+
+    /**
+     * The GOG product whose offer should represent this store. A known price beats an unknown one,
+     * a free listing beats a paid one, then the cheapest wins; equal offers keep catalogue order so
+     * the choice is stable. Reusing [OFFER_ORDER] keeps selection consistent with the final
+     * per-store dedupe instead of letting a stale first hit crowd out a cheaper re-listing.
+     */
+    private fun bestGogProduct(products: List<GogProduct>): GogProduct? =
+        products.minWithOrNull(
+            Comparator<GogProduct> { a, b -> OFFER_ORDER.compare(gogOffer(a), gogOffer(b)) },
+        )
 
     private fun gogOffer(product: GogProduct): StoreOffer = StoreOffer(
         store = StoreId.GOG,
@@ -432,8 +494,7 @@ class GameDetailRepository(
         retailPrice = if (product.basePrice > 0) product.basePrice else product.price,
         savingsPercent = product.discountPercent,
         url = product.url,
-        // GOG publishes in dollars whatever region we ask for, so this row has to say so or the
-        // offers table will label a dollar amount with the user's currency symbol.
-        currencyCode = product.currencyCode.ifBlank { "USD" },
+        // Honour what the catalogue reported. A blank code is never forced to USD.
+        currencyCode = product.currencyCode,
     )
 }

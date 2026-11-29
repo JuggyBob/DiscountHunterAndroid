@@ -2,16 +2,21 @@ package com.discounthunter.android.ui.wishlist
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -19,6 +24,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -32,9 +39,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,14 +53,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.discounthunter.android.R
 import com.discounthunter.android.core.model.Deal
 import com.discounthunter.android.core.model.GameReference
+import com.discounthunter.android.core.model.WishlistEntry
+import com.discounthunter.android.ui.components.ArtworkShape
 import com.discounthunter.android.ui.components.BestPriceLabel
 import com.discounthunter.android.ui.components.EmptyState
+import com.discounthunter.android.ui.components.NetworkArtwork
 import com.discounthunter.android.ui.components.Pill
 import com.discounthunter.android.ui.components.StoreBadge
-import com.discounthunter.android.ui.deals.DealCardCompact
 import com.discounthunter.android.ui.theme.Motion
+import java.util.Locale
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * The wishlist.
@@ -80,12 +89,15 @@ fun WishlistScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var confirmClear by remember { mutableStateOf(false) }
 
-    // The key of the row currently playing its poof, if any. It stays in the list until the
-    // animation finishes; see the `rows` binding below.
-    var exiting by remember { mutableStateOf<String?>(null) }
+    // Rows currently playing their poof, each mapped to the entry as it was when the star was
+    // tapped. A single `String?` made two taps inside the ~400 ms animation cancel each other: the
+    // second replaced the first, whose removal then never ran. Now every row owns its own
+    // animation, and the captured `addedAt` lets us tell a still-saved entry from a re-added one.
+    val exiting = remember { mutableStateMapOf<String, WishlistEntry>() }
     // The whole list playing its poof after "clear all".
     var clearingAll by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    // No local scope: a navigate-away cancels `rememberCoroutineScope`, which used to cancel the
+    // repository write mid-poof and restore the star. The ViewModel owns the removal write now.
 
     // The row being removed deliberately stays in the list: filtering it out here would take it out
     // of composition before `PoofOut` ever ran, and the animation would have nothing to animate.
@@ -164,18 +176,37 @@ fun WishlistScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(items = rows, key = { rowKey(it) }) { row ->
+                val key = rowKey(row)
+                val tapped = exiting[key]
+                val isExiting = tapped != null &&
+                    tapped.key == row.entry.key &&
+                    tapped.addedAt == row.entry.addedAt
+
                 PoofOut(
-                    visible = exiting != rowKey(row),
+                    visible = !isExiting,
                     onFinished = {
                         // Only now is the row allowed to actually leave. Removing it the instant
                         // the star was tapped made the next row jump up under the finger before
                         // anything had visibly happened — the animation had nothing to animate.
-                        exiting?.let { key ->
-                            state.rows.firstOrNull { rowKey(it) == key }?.let { target ->
-                                scope.launch { viewModel.removeAfterPoof(target.entry) }
-                            }
+                        val entry = tapped
+                        if (entry == null || !isExiting) return@PoofOut
+
+                        // The game may have been re-added while the animation played. Comparing the
+                        // captured addedAt (and key) prevents deleting that fresh row instead.
+                        val current = state.rows.firstOrNull { rowKey(it) == key }
+                        if (current != null &&
+                            current.entry.key == entry.key &&
+                            current.entry.addedAt == entry.addedAt
+                        ) {
+                            // Fire-and-forget: the ViewModel starts a non-cancellable write in its
+                            // own scope, so leaving this screen can no longer lose the removal.
+                            viewModel.removeAfterPoof(entry)
+                            // Clear the marker as soon as the animation is over, not after the
+                            // write: a re-add with the same key must be visible immediately.
+                            exiting.remove(key)
+                        } else {
+                            exiting.remove(key)
                         }
-                        exiting = null
                     },
                 ) {
                     WishlistRowCard(
@@ -188,16 +219,18 @@ fun WishlistScreen(
                         fx = state.fxRates,
                         onOpenDetails = { row.reference?.let(onOpenGame) },
                         onGetDeal = {
-                            // Prefer the live discounted offer over the stored store page.
-                            val live = row.liveDeal
-                            if (live != null) {
-                                onGetDeal(live)
+                            // The feed offer wins unchanged (saved-store first). With only a
+                            // detail quote, follow the quote's store/URL — otherwise a GOG price
+                            // would open the Steam page the game was originally saved from.
+                            val target = row.dealToOpen
+                            if (target != null) {
+                                onGetDeal(target)
                             } else {
                                 row.reference?.let(onOpenGame)
                             }
                         },
-                        // Only records *which* row is leaving; see `onFinished` above.
-                        onRemove = { exiting = rowKey(row) },
+                        // Records the row *and* the exact entry being removed; see `onFinished`.
+                        onRemove = { exiting[key] = row.entry },
                     )
                 }
             }
@@ -228,6 +261,43 @@ fun WishlistScreen(
 /** The stable key of a row, used both by the lazy list and by the removal animation. */
 private fun rowKey(row: WishlistRow): String = row.entry.key.ifBlank { row.entry.titleKey }
 
+private val addedDaysRegex = Regex("^Added (\\d+) days? ago$")
+private val addedMonthsRegex = Regex("^Added (\\d+) months? ago$")
+
+/**
+ * Localise the English label produced by `WishlistViewModel.addedLabel` without editing that owner.
+ * The view model still hands us a plain string, so the only safe approach is to recognise its four
+ * known shapes and swap in the resource text; a fallback date we do not recognise is passed through
+ * untouched rather than guessed at.
+ */
+internal fun localiseAddedLabel(
+    addedLabel: String,
+    addedToday: String,
+    addedYesterday: String,
+    daysFmt: String,
+    monthsFmt: String,
+): String {
+    if (addedLabel.isEmpty()) return ""
+    if (addedLabel == "Added today") return addedToday
+    if (addedLabel == "Added yesterday") return addedYesterday
+    addedDaysRegex.matchEntire(addedLabel)?.let { match ->
+        return String.format(Locale.ROOT, daysFmt, match.groupValues[1].toInt())
+    }
+    addedMonthsRegex.matchEntire(addedLabel)?.let { match ->
+        return String.format(Locale.ROOT, monthsFmt, match.groupValues[1].toInt())
+    }
+    return addedLabel
+}
+
+/**
+ * The neutral sale tag is local to this screen until a shared `not_on_sale` resource exists; the
+ * row owns the tag, so no other screen needs this literal.
+ */
+internal const val NOT_ON_SALE_LABEL = "Not on sale"
+
+/** Text of the wishlist row's sale tag. Pure so it can be unit-tested without Compose. */
+internal fun saleTagLabel(isOnSale: Boolean): String = if (isOnSale) "ON SALE" else NOT_ON_SALE_LABEL
+
 /**
  * Holds a row on screen while it plays its "poof", then lets the caller remove it.
  *
@@ -240,7 +310,11 @@ private fun PoofOut(visible: Boolean, onFinished: () -> Unit, content: @Composab
     val progress = remember { Animatable(1f) }
 
     LaunchedEffect(visible) {
-        if (visible) return@LaunchedEffect
+        if (visible) {
+            // A cancelled/re-added row must never stay stuck at zero opacity.
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
         progress.snapTo(1f)
         progress.animateTo(1.06f, tween(110, easing = Motion.Emphasised))
         delay(60)
@@ -260,6 +334,11 @@ private fun PoofOut(visible: Boolean, onFinished: () -> Unit, content: @Composab
     ) { content() }
 }
 
+/**
+ * One saved game in a true 50/50 split. The artwork fills the whole left half (16:9); the right
+ * column gives every fact its own line — title, saved date, store/sale tags, best price, then the
+ * two actions — so no two facts have to compete for a truncated line.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WishlistRowCard(
@@ -272,54 +351,48 @@ private fun WishlistRowCard(
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    DealCardCompact(
-        modifier = modifier,
-        title = row.entry.title,
-        subtitle = buildString {
-            append(row.addedLabel)
-            // A separator only when there is something above it, so a row with no date does not
-            // start with a stray bullet.
-            if (row.addedLabel.isNotEmpty() && row.isOnSale) append("  •  ")
-            if (row.isOnSale) append("On sale now")
-        },
-        thumbUrl = row.entry.thumbUrl,
-        // "Added today" and "On sale now" are two facts; one line truncated the second to
-        // "On sale n…".
-        subtitleMaxLines = 2,
-        onClick = onOpenDetails,
-        // The star sits above the deal button in a single right-hand column, so the button lines up
-        // with the game's own data the way it does on the Deals tab.
-        trailing = {
+    Card(
+        modifier = modifier.fillMaxWidth().clickable(onClick = onOpenDetails),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            NetworkArtwork(
+                candidates = listOf(row.entry.thumbUrl),
+                contentDescription = null,
+                modifier = Modifier
+                    .weight(1f)
+                    .aspectRatio(16f / 9f),
+                shape = ArtworkShape,
+            )
             Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.Star,
-                        contentDescription = "Remove ${row.entry.title} from your wishlist",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                FilledTonalButton(
-                    onClick = onGetDeal,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = if (row.liveDeal?.isFree == true) "Claim free" else "Get deal",
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        },
-        leading = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // A long store name ("Epic Games Store" shrunk, or the long GOG label) can push the
-                // second badge onto its own line. `FlowRow` puts no gap between lines, so the badges
-                // carry their own row spacing rather than the surrounding column's.
+                Text(
+                    text = row.entry.title.ifBlank { "Unknown title" },
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // The saved date is the only subtitle now: "On sale now" moved into the tag row.
+                Text(
+                    text = localiseAddedLabel(
+                        addedLabel = row.addedLabel,
+                        addedToday = stringResource(R.string.added_today),
+                        addedYesterday = stringResource(R.string.added_yesterday),
+                        daysFmt = stringResource(R.string.added_days_ago),
+                        monthsFmt = stringResource(R.string.added_months_ago),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -327,29 +400,67 @@ private fun WishlistRowCard(
                     // The badge follows the live deal's store, so the tag and the price below it
                     // always describe the same shop.
                     StoreBadge(store = row.shownStore, short = true)
-                    if (row.isOnSale) {
-                        Pill(
-                            text = "ON SALE",
-                            container = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                            content = MaterialTheme.colorScheme.primary,
+                    Pill(
+                        text = saleTagLabel(row.isOnSale),
+                        container = if (row.isOnSale) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        content = if (row.isOnSale) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                val live = row.liveDeal
+                val quote = row.priceQuote
+                BestPriceLabel(
+                    price = quote?.price ?: 0.0,
+                    storeName = null,
+                    currencySymbol = currencySymbol,
+                    isFree = quote?.isFree == true,
+                    currencyCode = quote?.currencyCode,
+                    chosenCode = currencyCode,
+                    fx = fx,
+                    // Always render the line. With no quote the placeholder keeps this row the
+                    // same height instead of collapsing the moment a sale ends.
+                    unavailable = quote == null,
+                )
+                // The star stays the remove action (with its poof), immediately LEFT of the deal
+                // button in a right-aligned bottom row.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = "Remove ${row.entry.title} from your wishlist",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    FilledTonalButton(
+                        onClick = onGetDeal,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = if (live?.isFree == true) {
+                                stringResource(R.string.claim_free)
+                            } else {
+                                stringResource(R.string.deal_get_deal)
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                val live = row.liveDeal
-                if (live != null) {
-                    // No store suffix: the badge above already names the shop, and printing it
-                    // twice was how the row came to disagree with itself.
-                    BestPriceLabel(
-                        price = live.salePrice,
-                        storeName = null,
-                        currencySymbol = currencySymbol,
-                        isFree = live.isFree,
-                        currencyCode = live.currencyCode,
-                        chosenCode = currencyCode,
-                        fx = fx,
-                    )
-                }
             }
-        },
-    )
+        }
+    }
 }

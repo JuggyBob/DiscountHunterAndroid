@@ -5,8 +5,10 @@ import android.util.Log
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -39,9 +41,15 @@ object AppLog {
     private const val TAG = "DiscountHunter"
     private const val CAPACITY = 500
 
-    private val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    // DateTimeFormatter is immutable, so callers on Main, OkHttp IO, WorkManager IO and the
+    // uncaught-exception handler can stamp lines without sharing mutable state.
+    private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.US)
+    private val fileStampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm-ss", Locale.US)
+    private val reportFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z", Locale.US)
+
     private val entries = CopyOnWriteArrayList<String>()
 
+    /** Lines below this Android log priority are dropped before reaching the buffer or logcat. */
     @Volatile
     var minLevel: Int = Log.DEBUG
 
@@ -54,9 +62,17 @@ object AppLog {
 
     fun log(message: String) = d(message)
 
+    private fun priority(level: String): Int = when (level) {
+        "E" -> Log.ERROR
+        "W" -> Log.WARN
+        "I" -> Log.INFO
+        else -> Log.DEBUG
+    }
+
     private fun append(level: String, message: String, error: Throwable?) {
+        if (priority(level) < minLevel) return
         val line = buildString {
-            append(stamp.format(Date()))
+            append(timeFormatter.format(LocalTime.now()))
             append(' ')
             append(level)
             append(' ')
@@ -95,14 +111,14 @@ object AppLog {
      */
     fun export(context: Context): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(dir, "discount-hunter-log-${stamp.format(Date()).replace(':', '-')}.txt")
+        val file = File(dir, "discount-hunter-log-${fileStampFormatter.format(LocalDateTime.now())}.txt")
         file.writeText(report(context))
         return file
     }
 
     private fun report(context: Context): String = buildString {
         appendLine("Discount Hunter diagnostics")
-        appendLine("Exported: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).format(Date())}")
+        appendLine("Exported: ${reportFormatter.format(ZonedDateTime.now())}")
         appendLine("App version: ${appVersion(context)}")
         appendLine("Android: ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
         appendLine("Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")

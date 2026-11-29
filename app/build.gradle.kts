@@ -1,5 +1,6 @@
 import java.io.File
 import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     alias(libs.plugins.android.application)
@@ -9,9 +10,9 @@ plugins {
 // ---------------------------------------------------------------------------------------------
 // Release signing
 //
-// A release keystore is optional. When `keystore.properties` (or the equivalent environment
-// variables) is absent, `assembleRelease` falls back to the shared debug key so the build still
-// produces an installable APK from a clean checkout instead of failing.
+// Release builds must be signed with a real release key. A clean checkout has no keystore, so
+// `assembleRelease` now fails with an explicit message rather than silently shipping an APK signed
+// with the shared debug key. Debug builds are unaffected and still work out of the box.
 // ---------------------------------------------------------------------------------------------
 val keystoreProperties: Properties? = rootProject.file("keystore.properties")
     .takeIf { it.exists() }
@@ -25,6 +26,11 @@ val releaseStoreFile: File? = (secret("STORE_FILE") ?: secret("KEYSTORE_PATH"))?
     File(path).takeIf { it.exists() } ?: rootProject.file(path).takeIf { it.exists() }
 }
 
+/** Everything `assembleRelease` needs in order to sign with the release key. */
+val hasReleaseSigning = releaseStoreFile != null &&
+    secret("STORE_PASSWORD") != null &&
+    secret("KEY_PASSWORD") != null
+
 android {
     namespace = "com.discounthunter.android"
 
@@ -37,8 +43,8 @@ android {
         targetSdk = 36
         // Must be higher than any build already installed on a user's device, or the install is
         // refused as a downgrade. The device this was built against had 1.0.1-release at code 7.
-        versionCode = 10
-        versionName = "1.1.2-release"
+        versionCode = 11
+        versionName = "1.2.0-release"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -67,7 +73,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // Never fall back to the debug key for a release build. When no release signing
+            // config exists the assembleRelease guard below fails the build with a clear reason.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -89,7 +97,8 @@ android {
     packaging {
         resources {
             excludes += setOf(
-                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/AL2.0",
+                "/META-INF/LGPL2.1",
                 "/META-INF/DEPENDENCIES",
                 "/META-INF/LICENSE*",
                 "/META-INF/*.kotlin_module",
@@ -107,6 +116,20 @@ android {
     lint {
         abortOnError = true
         disable += setOf("GradleDependency", "AndroidGradlePluginVersion")
+    }
+}
+
+// A release APK signed with the debug key is not a release build. Fail early and with a useful
+// message instead of producing one that looks publishable but carries the wrong identity.
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    doFirst {
+        if (!hasReleaseSigning) {
+            throw GradleException(
+                "assembleRelease requires release signing. Provide keystore.properties with " +
+                    "STORE_FILE, STORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD (or the equivalent " +
+                    "environment variables). Debug builds are unaffected.",
+            )
+        }
     }
 }
 

@@ -1,0 +1,5 @@
+Roboto Slab
+Copyright 2018 The Roboto Slab Project Authors (https://github.com/googlefonts/robotoslab)
+
+Licensed under the Apache License, Version 2.0.
+A copy of the license is included in roboto_slab_LICENSE.txt.

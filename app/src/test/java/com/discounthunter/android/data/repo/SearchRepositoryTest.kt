@@ -1,7 +1,9 @@
 package com.discounthunter.android.data.repo
 
+import com.discounthunter.android.core.model.GameIdentity
 import com.discounthunter.android.core.model.StoreId
 import com.discounthunter.android.data.net.Outcome
+import com.discounthunter.android.data.source.EpicSource
 import com.discounthunter.android.data.source.FakeEpic
 import com.discounthunter.android.data.source.FakeGog
 import com.discounthunter.android.data.source.FakeSteam
@@ -29,7 +31,7 @@ class SearchRepositoryTest {
     private fun repository(
         steam: FakeSteam = FakeSteam(),
         gog: FakeGog = FakeGog(),
-        epic: FakeEpic = FakeEpic(),
+        epic: EpicSource = FakeEpic(),
     ) = SearchRepository(steam, gog, epic)
 
     /**
@@ -60,7 +62,7 @@ class SearchRepositoryTest {
         val row = results.single()
         assertEquals(59.99, row.steamPrice ?: 0.0, 0.001)
         assertEquals(49.99, row.gogPrice ?: 0.0, 0.001)
-        assertEquals(49.99, row.cheapestPrice, 0.001)
+        assertEquals(49.99, row.cheapestPrice ?: 0.0, 0.001)
         assertEquals(setOf(StoreId.STEAM, StoreId.GOG), row.matchedStores)
     }
 
@@ -123,7 +125,7 @@ class SearchRepositoryTest {
         val row = repository.rows("Mystery Game", "US").single()
 
         assertTrue("the Epic giveaway makes the game free", row.isFree)
-        assertEquals(0.0, row.cheapestPrice, 0.001)
+        assertEquals(0.0, row.cheapestPrice ?: 0.0, 0.001)
         assertTrue(row.matchedStores.contains(StoreId.EPIC))
         assertEquals(19.99, row.steamPrice ?: 0.0, 0.001)
     }
@@ -343,7 +345,7 @@ class SearchRepositoryTest {
         val row = repository.rows("Hades", "US").single()
 
         assertEquals("Hades", row.title)
-        assertEquals(24.99, row.cheapestPrice, 0.001)
+        assertEquals(24.99, row.cheapestPrice ?: 0.0, 0.001)
         assertEquals(StoreId.GOG, row.primaryStore)
     }
 
@@ -362,6 +364,137 @@ class SearchRepositoryTest {
         assertFalse(row.hasPrice)
         assertNull(row.steamPrice)
         assertNotNull(row.identity)
+    }
+
+    @Test
+    fun `a result with no reliable price has a null cheapest price and sorts last`() = runTest {
+        val repository = repository(
+            steam = FakeSteam(
+                searchByQuery = mapOf(
+                    "games" to listOf(
+                        steamHit(1, "Priced Game", price = 9.99),
+                        steamHit(2, "Unknown Game", price = null),
+                    ),
+                ),
+            ),
+        )
+
+        val rows = repository.rows("games", "US")
+
+        assertEquals(2, rows.size)
+        assertNull(rows.first { it.title == "Unknown Game" }.cheapestPrice)
+        assertFalse(rows.first { it.title == "Unknown Game" }.hasPrice)
+        assertEquals("Priced Game", rows.first().title)
+    }
+
+    @Test
+    fun `the user's region is forwarded to the epic feed`() = runTest {
+        val epic = CountryRecordingEpic()
+        repository(epic = epic).search("Mystery Game", "DE")
+
+        assertEquals(listOf("DE"), epic.requestedCountries)
+    }
+
+    @Test
+    fun `a gog row keeps the store's own currency code`() = runTest {
+        val repository = repository(
+            gog = FakeGog(
+                searchByQuery = mapOf(
+                    "pound game" to listOf(
+                        gogProduct("pound_game", "Pound Game", price = 19.99).copy(currencyCode = "GBP"),
+                    ),
+                ),
+            ),
+        )
+
+        val row = repository.rows("Pound Game", "US").single()
+
+        assertEquals("GBP", row.currencyCode)
+        assertEquals("\u00A319.99", com.discounthunter.android.core.model.PriceFormat.priceWith(
+            row.cheapestPrice ?: 0.0, "USD", row.currencyCode, null,
+        ))
+    }
+
+    @Test
+    fun `a cheaper steam price is not relabelled with the losing gog code`() = runTest {
+        val repository = repository(
+            steam = FakeSteam(
+                searchByQuery = mapOf("shared game" to listOf(steamHit(1, "Shared Game", price = 9.99))),
+            ),
+            gog = FakeGog(
+                searchByQuery = mapOf(
+                    "shared game" to listOf(
+                        gogProduct("shared_game", "Shared Game", price = 19.99).copy(currencyCode = "GBP"),
+                    ),
+                ),
+            ),
+        )
+
+        val row = repository.rows("Shared Game", "US").single()
+
+        assertEquals(9.99, row.cheapestPrice ?: 0.0, 0.001)
+        // The losing store's GBP must not reach the label; Steam quoted no code.
+        assertEquals("", row.cheapestCurrencyCode)
+        assertEquals("9.99", com.discounthunter.android.core.model.PriceFormat.priceWith(
+            row.cheapestPrice ?: 0.0, "USD", row.cheapestCurrencyCode, null,
+        ))
+    }
+
+    @Test
+    fun `the winning gog price keeps its own currency code in a merged row`() = runTest {
+        val repository = repository(
+            steam = FakeSteam(
+                searchByQuery = mapOf("shared game" to listOf(steamHit(1, "Shared Game", price = 59.99))),
+            ),
+            gog = FakeGog(
+                searchByQuery = mapOf(
+                    "shared game" to listOf(
+                        gogProduct("shared_game", "Shared Game", price = 19.99).copy(currencyCode = "GBP"),
+                    ),
+                ),
+            ),
+        )
+
+        val row = repository.rows("Shared Game", "US").single()
+
+        assertEquals("GBP", row.cheapestCurrencyCode)
+        assertEquals("\u00A319.99", com.discounthunter.android.core.model.PriceFormat.priceWith(
+            row.cheapestPrice ?: 0.0, "USD", row.cheapestCurrencyCode, null,
+        ))
+    }
+
+    @Test
+    fun `a steam hit's currency label survives into the merged row`() = runTest {
+        val repository = repository(
+            steam = FakeSteam(
+                searchByQuery = mapOf(
+                    "pound game" to listOf(
+                        steamHit(1, "Pound Game", price = 19.99).copy(currencyCode = "GBP"),
+                    ),
+                ),
+            ),
+        )
+
+        val row = repository.rows("Pound Game", "US").single()
+
+        assertEquals("GBP", row.steamCurrencyCode)
+        // No competing store: the winning price keeps the code Steam quoted, not the device's USD.
+        assertEquals("GBP", row.currencyCode)
+        assertEquals("\u00A319.99", com.discounthunter.android.core.model.PriceFormat.priceWith(
+            row.cheapestPrice ?: 0.0, "USD", row.currencyCode, null,
+        ))
+    }
+
+    /** Records the region a repository asked Epic for. */
+    private class CountryRecordingEpic : EpicSource {
+        val requestedCountries = mutableListOf<String>()
+
+        override suspend fun fetchFreeGames(country: String): Outcome<List<com.discounthunter.android.core.model.EpicGiveaway>> {
+            requestedCountries += country
+            return Outcome.Success(emptyList())
+        }
+
+        override fun pageUrl(identity: GameIdentity) = ""
     }
 
     private companion object {

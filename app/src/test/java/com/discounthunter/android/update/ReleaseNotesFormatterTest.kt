@@ -67,6 +67,24 @@ class ReleaseNotesFormatterTest {
     }
 
     @Test
+    fun `html entities are decoded after the tags are stripped`() {
+        val lines = ReleaseNotesFormatter.parse("Fixed &amp; improved &lt;notice&gt; &quot;now&quot;")
+        assertEquals("Fixed & improved <notice> \"now\"", lines[0].text)
+    }
+
+    @Test
+    fun `numeric html entities are decoded`() {
+        val lines = ReleaseNotesFormatter.parse("Shipped &#x1F389; and &#65;")
+        assertEquals("Shipped \uD83C\uDF89 and A", lines[0].text)
+    }
+
+    @Test
+    fun `an unknown entity is left alone`() {
+        val lines = ReleaseNotesFormatter.parse("Keep &madeup; as written")
+        assertEquals("Keep &madeup; as written", lines[0].text)
+    }
+
+    @Test
     fun `an empty body produces nothing`() {
         assertTrue(ReleaseNotesFormatter.parse("").isEmpty())
         assertTrue(ReleaseNotesFormatter.parse("   \n  \n").isEmpty())

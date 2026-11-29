@@ -13,6 +13,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okio.Buffer
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
@@ -38,6 +39,9 @@ import kotlin.coroutines.resume
 class HttpClient(
     private val client: OkHttpClient,
     private val maxRetries: Int = 1,
+    // Injectable so a test can observe which dispatcher actually parses the payload.
+    private val parseJson: (String) -> kotlinx.serialization.json.JsonElement? =
+        com.discounthunter.android.core.text.Json::parse,
 ) {
 
     suspend fun getText(url: String): Outcome<String> = get(url) { body -> body }
@@ -46,12 +50,15 @@ class HttpClient(
     suspend fun getJson(url: String): Outcome<kotlinx.serialization.json.JsonElement> =
         when (val result = get(url) { body -> body }) {
             is Outcome.Failure -> result
-            is Outcome.Success -> com.discounthunter.android.core.text.Json.parse(result.value)
-                ?.let { Outcome.Success(it) }
-                ?: Outcome.Failure(
-                    Outcome.Reason.MALFORMED,
-                    "The store returned a response the app could not read.",
-                )
+            is Outcome.Success ->
+                // Parsing a store page builds a large object graph. ViewModels call this from Main,
+                // so keep the parse off the caller's dispatcher and never jank the UI with it.
+                withContext(Dispatchers.IO) { parseJson(result.value) }
+                    ?.let { Outcome.Success(it) }
+                    ?: Outcome.Failure(
+                        Outcome.Reason.MALFORMED,
+                        "The store returned a response the app could not read.",
+                    )
         }
 
     private suspend fun <T> get(url: String, reader: (String) -> T): Outcome<T> {
@@ -129,11 +136,27 @@ class HttpClient(
             // Deliberately *not* BufferedSource.readUtf8(byteCount): that demands exactly
             // byteCount bytes and throws EOFException on every response shorter than the cap,
             // which would turn every store page into a network error.
-            val text = response.peekBody(MAX_RESPONSE_BYTES + 1).string()
-            if (text.isEmpty()) {
-                Outcome.Failure(Outcome.Reason.MALFORMED, "The store returned an empty response.")
+            //
+            // `contentLength()` above is only a hint: chunked responses report -1 and gzip bodies
+            // report the compressed length, so an over-sized (or decompressed) body can get past it.
+            // Copy the bounded bytes into a Buffer and measure its byteCount — the size of the body
+            // that was actually read — before the caller can retain any of it. Decoding straight
+            // from that Buffer avoids re-encoding the string with toByteArray(UTF_8) just to check
+            // its size, which was a second ~6 MB allocation on every response.
+            val buffer = Buffer()
+            response.peekBody(MAX_RESPONSE_BYTES + 1).source().use { buffer.writeAll(it) }
+            if (buffer.size > MAX_RESPONSE_BYTES) {
+                Outcome.Failure(
+                    Outcome.Reason.MALFORMED,
+                    "The store sent a response that is too large to read.",
+                )
             } else {
-                Outcome.Success(reader(text))
+                val text = buffer.readUtf8()
+                if (text.isEmpty()) {
+                    Outcome.Failure(Outcome.Reason.MALFORMED, "The store returned an empty response.")
+                } else {
+                    Outcome.Success(reader(text))
+                }
             }
         } catch (e: IOException) {
             classify(e)
@@ -160,7 +183,13 @@ class HttpClient(
 
     /** Resumes exactly once, tolerating a cancellation that races the callback. */
     private fun <T> CancellableContinuation<Outcome<T>>.resumeSafely(value: Outcome<T>) {
-        if (isActive) resume(value)
+        if (!isActive) return
+        try {
+            resume(value)
+        } catch (_: IllegalStateException) {
+            // Cancellation won the race between the isActive check and resume: the continuation
+            // is already resumed/cancelled, so the callback has nothing left to deliver.
+        }
     }
 
     private suspend fun delay(millis: Long) = kotlinx.coroutines.delay(millis)

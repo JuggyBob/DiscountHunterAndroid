@@ -1,5 +1,7 @@
 package com.discounthunter.android.core.model
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 /**
  * A game's *stable* identity: the pair (store, id-in-that-store) that the storefront itself
  * publishes.
@@ -40,37 +42,23 @@ data class GameIdentity(val store: StoreId, val id: String) {
          * `https://store.steampowered.com/app/1245620/` -> `steam:1245620`.
          */
         fun fromUrl(url: String): GameIdentity? {
-            val value = url.trim()
-            if (value.isEmpty()) return null
-
-            if ("store.steampowered.com" in value) {
-                val marker = value.indexOf("/app/")
-                if (marker >= 0) {
-                    val appId = value.substring(marker + 5).substringBefore('/').substringBefore('?')
-                    if (appId.toIntOrNull()?.let { it > 0 } == true) return steam(appId.toInt())
-                }
-                return null
+            // Parse instead of searching for substrings: `store.steampowered.com.evil.com/app/1`
+            // and `evil.com/?next=https://store.steampowered.com/app/1` both *contain* the old
+            // needle and used to be accepted as Steam identities. A parsed host is unambiguous.
+            val parsed = url.trim().toHttpUrlOrNull() ?: return null
+            val segments = parsed.pathSegments
+            return when (parsed.host.lowercase()) {
+                "store.steampowered.com" -> segments.after("app")?.toIntOrNull()?.let(::steam)
+                "www.gog.com", "gog.com" -> segments.after("game")?.let(::gog)
+                "store.epicgames.com" -> segments.after("p")?.let(::epic)
+                else -> null
             }
+        }
 
-            if ("gog.com" in value) {
-                val marker = value.indexOf("/game/")
-                if (marker >= 0) {
-                    val tail = value.substring(marker + 6).substringBefore('?').substringBefore('#')
-                    return gog(tail)
-                }
-                return null
-            }
-
-            if ("epicgames.com" in value) {
-                val marker = value.indexOf("/p/")
-                if (marker >= 0) {
-                    val tail = value.substring(marker + 3).substringBefore('?').substringBefore('#')
-                    return epic(tail)
-                }
-                return null
-            }
-
-            return null
+        /** The segment following [marker] in a parsed path, or null when it is absent. */
+        private fun List<String>.after(marker: String): String? {
+            val index = indexOf(marker)
+            return if (index >= 0 && index + 1 < size) this[index + 1] else null
         }
 
         /**

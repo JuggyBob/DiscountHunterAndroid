@@ -31,26 +31,41 @@ class GitHubReleaseService(
     private val network: com.discounthunter.android.data.net.HttpClient,
     private val cache: PayloadCache,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
+
+    /** A cached body together with the time this service fetched it. */
+    private data class Cached(val storedAt: Long, val body: String)
 
     /**
      * Fetches the latest published stable release.
      *
-     * The cached copy is used when the network is unavailable, which is what lets the About screen
-     * still show something useful offline. The cache entry records when it was written so the
-     * screen can say how old the information is.
+     * [allowCache] is the difference between the two entry points: an automatic check may use a
+     * fresh cached copy and skip the network, while a manual "Check for updates" must actually ask
+     * GitHub. It does **not** disable the offline fallback — when the network fails, a stale copy is
+     * still better than an error and still what the About screen should show.
+     *
+     * The cache is read with the long [FALLBACK_CACHE_TTL_MILLIS], not the 30-minute freshness TTL.
+     * `PayloadCache.read` deletes an entry whose TTL has expired, so reading with the short TTL
+     * would destroy the only copy available for a later offline fallback. Freshness is decided from
+     * the timestamp stored *inside* the payload instead.
      */
-    suspend fun latest(): Outcome<ReleaseInfo> {
+    suspend fun latest(allowCache: Boolean = true): Outcome<ReleaseInfo> {
         val key = CacheKeys.githubLatestRelease(OWNER, REPOSITORY)
-        val cached = cache.read(key, CACHE_TTL_MILLIS)
-        if (cached != null) {
-            parse(cached)?.let { return Outcome.Success(it) }
+        val cached = cache.read(key, FALLBACK_CACHE_TTL_MILLIS)?.let(::unwrapCached)
+        val fresh = cached != null &&
+            cached.storedAt > 0L &&
+            clock() - cached.storedAt <= CACHE_TTL_MILLIS
+
+        if (allowCache && fresh) {
+            val parsed = cached?.body?.let(::parse)
+            if (parsed != null) return Outcome.Success(parsed)
         }
 
         return when (val result = network.getJson(API_URL)) {
             is Outcome.Failure -> {
                 // A cached copy is better than an error, but it must be labelled as a cached copy.
-                val fallback = cached?.let { parse(it) }
+                val fallback = cached?.body?.let(::parse)
                 if (fallback != null) {
                     AppLog.i("Updates: the network failed, using the cached release metadata")
                     Outcome.Success(fallback)
@@ -68,10 +83,25 @@ class GitHubReleaseService(
                         "The release information could not be read.",
                     )
                 } else {
-                    cache.write(key, body)
+                    cache.write(key, storedAtEnvelope + body)
                     Outcome.Success(parsed)
                 }
             }
+        }
+    }
+
+    /** Prefix written ahead of cached bodies so freshness survives a process restart. */
+    private val storedAtEnvelope: String get() = "${clock()}\n"
+
+    /** Splits the timestamp prefix from a cached body; a bare body from an older build is stale. */
+    private fun unwrapCached(text: String): Cached {
+        val newline = text.indexOf('\n')
+        if (newline <= 0) return Cached(0L, text)
+        val storedAt = text.take(newline).toLongOrNull()
+        return if (storedAt != null && storedAt > 0L) {
+            Cached(storedAt, text.substring(newline + 1))
+        } else {
+            Cached(0L, text)
         }
     }
 
@@ -134,5 +164,14 @@ class GitHubReleaseService(
          * for anonymous callers.
          */
         const val CACHE_TTL_MILLIS = 30 * 60 * 1000L
+
+        /**
+         * How old a cached release may be and still be used when the network is unavailable.
+         *
+         * Much longer than the freshness TTL: an offline device should still be able to show the
+         * release metadata it last saw, even if that was days ago. It is a fallback only — it never
+         * makes a stale copy count as fresh for the early return.
+         */
+        const val FALLBACK_CACHE_TTL_MILLIS = 7 * 24 * 60 * 60 * 1000L
     }
 }

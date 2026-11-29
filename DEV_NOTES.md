@@ -565,11 +565,11 @@ endpoint ignores a `currency` parameter — verified directly, `?currency=EUR` s
 `"currency":"USD"` — so the same `$0.49` was being printed as `€0.49`. That is not a converted price,
 it is a *different* price.
 
-So the rule is now: relabel only where the store re-quoted, and otherwise print the currency the
-store actually said, with its code. `Deal.currencyCode` carries it, read from GOG's own
-`finalMoney.currency`, and `PriceFormat.priceForCurrency` decides between the two. A GOG deal under a
-euro setting reads `$0.49 USD`, which is honest, where before it read `€0.49`, which was not.
-Settings says as much rather than implying the whole app converts.
+So the rule at that point was: relabel only where the store re-quoted, and otherwise print the currency the
+store actually said, with its code. `Deal.currencyCode` carried it, read from GOG's own
+`finalMoney.currency`, and `PriceFormat.priceForCurrency` decided between the two. A GOG deal under a
+euro setting read `$0.49 USD`, which was honest, where before it read `€0.49`, which was not.
+That was an intermediate step, not the final rule — see §4.49.
 
 ### 4.33 "Delete all app data" left the snapshots behind
 
@@ -625,9 +625,9 @@ Round two: fix that by labelling honestly, and prices read `$0.49 USD` everywher
 useless — the user changed a setting and nothing changed, which is arguably a worse bug than the
 first. `PriceFormat.priceForCurrency` was deleted for it.
 
-What ships now is conversion. `FxRates` fetches the European Central Bank's daily reference rates
+The next iteration shipped conversion. `FxRates` fetched the European Central Bank's daily reference rates
 from `frankfurter.app` — a real published source, no key, no account — and prices quoted in a
-currency the user did not choose are converted and marked with `~`. Three rules, all tested:
+currency the user did not choose were converted and marked with `~`. Three rules, all tested:
 
   * Same currency, or the store did not say → print as quoted. Steam and Epic re-quote per region,
     so their numbers already *are* in the user's currency.
@@ -635,8 +635,9 @@ currency the user did not choose are converted and marked with `~`. Three rules,
   * Different currency, no rate → the store's own currency and code. A labelled foreign price, never
     an invented one.
 
-A converted price is an estimate and says so, on the price line and in a note under it naming the
+A converted price was presented as an estimate, on the price line and in a note under it naming the
 date the rate was published. GOG may round its own GBP price differently from `USD x rate`.
+This whole mechanism was later removed — see §4.49.
 
 ### 4.36 "Best:" picked a different winner on every screen
 
@@ -649,9 +650,10 @@ pounds cheaper. The feed, the wishlist and the detail page each ran this compari
 overlapping-but-different data, so each named a different "cheapest". `StoreOffer` had no currency
 field at all, so the comparison could not even have been fixed without one.
 
-`bestOffer` now takes a target currency and converts both sides before comparing.
-`BestOfferCurrencyTest` pins it, including a test asserting the *old* naive comparison gets the
-same case wrong, so the reason cannot rot.
+For a time `bestOffer` took a target currency and converted both sides before comparing, pinned by
+`BestOfferCurrencyTest` (including a test asserting the *old* naive comparison gets the same case
+wrong, so the reason could not rot). Conversion is gone now: the cheapest offer with a known price
+wins, and the legacy currency arguments are deliberately inert — §4.49.
 
 ### 4.37 Passing the target currency where the source belonged
 
@@ -857,6 +859,37 @@ belonged to deleted data. It now deletes both, resets the in-memory status, and 
 schedule - because the settings return to `saleAlertsEnabled = true`, and a schedule that had been
 stopped would otherwise stay stopped while the switch showed on.
 
+### 4.49 Currency conversion was removed in favour of region-only prices
+
+The conversion described in §4.35 was itself a wrong answer to the right complaint. A converted
+price is an estimate: even with a real published rate, the number on screen is not one any store
+ever offered, and a shopper cannot buy it. The redesign removes it.
+
+The setting now selects a **region**, not a currency to convert into (US / DE / GB, paired with
+Steam's `cc`). It decides which storefront the app asks; it never rewrites what a store answered.
+Every price is rendered in the currency the store actually quoted, with that currency's own symbol
+(USD → `$`, EUR → `€`, GBP → `£`) or the code when there is no symbol to render. No ECB fetch, no `~`
+marker, no borrowed symbol. `FxRates` remains only as an inert compatibility shim so existing call
+signatures keep compiling: `ensure()` fetches nothing, `convert()` returns its input unchanged, and
+`canConvert()` is false. Nothing gates a price on it.
+
+The other half of honesty is absence. A missing, `NaN` or negative amount is not free and not zero:
+it reads **Price unavailable** (`PriceFormat.UNAVAILABLE_LABEL`), and such an offer never wins
+`bestOffer`. The cheapest *known* offer per store wins, free leads, and ties break on the store so
+the result is stable across screens. `PriceCurrencyTest` and `BestOfferCurrencyTest` cover the
+formatting and ranking rules.
+
+### 4.50 The log's timestamp formatter was shared across threads
+
+`AppLog.stamp` was one mutable `SimpleDateFormat` used from the main thread, OkHttp IO, WorkManager
+IO and the uncaught-exception handler. `SimpleDateFormat` is not thread-safe, so simultaneous calls
+could put corrupt text into an exported report. Timestamps now come from immutable
+`DateTimeFormatter` instances (`java.time`, available on minSdk 24 via desugaring — §4.7), so
+`append()` and the export filename are safe from any thread.
+
+The same object also advertised `minLevel` without ever reading it. `append()` now maps each level
+to its Android priority and drops anything below `minLevel` before it touches the buffer or logcat.
+
 ---
 
 ## 5. Design decisions worth explaining
@@ -949,13 +982,22 @@ URL.
 
 **Two `OkHttpClient`s, one connection pool.** See §4.2.
 
-**Prices format with `Locale.US` grouping.** The currency *symbol* comes from the user's setting; the
-separators do not follow the device locale, because `$1,234.56` is what a shopper expects to read.
+**Prices format with `Locale.US` grouping.** The currency *symbol* comes from the currency the store
+quoted, not from the region setting; the separators do not follow the device locale, because
+`$1,234.56` is what a shopper expects to read.
+
+**The region setting selects a storefront, not a conversion target.** It changes which storefront is
+queried (Steam's `cc`), never the amount on screen. A price is printed in the currency the store
+quoted with that currency's symbol, and a store that did not quote a usable price says **Price
+unavailable** rather than showing a fabricated or relabelled figure. See §4.49.
 
 ---
 
 ## 6. What is deliberately not here
 
+* **No currency conversion.** A converted price is not a price any store offered. The region setting
+  changes which storefront is queried; every price is shown in the currency the store quoted, and an
+  unquoted price reads "Price unavailable" (§4.49).
 * **No store-app deep linking for GOG.** GOG Galaxy publishes no stable URL scheme, so GOG offers
   open in the browser. Stated in Settings rather than hidden.* **No claiming games programmatically.** No store offers a public API for it. For a free title the
   app opens the game's page inside the store app where the user is already signed in, and says so.

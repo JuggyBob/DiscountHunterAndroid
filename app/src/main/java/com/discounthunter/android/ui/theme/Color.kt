@@ -30,6 +30,14 @@ val DarkOnBackground = Color(0xFFE6E9F0)
 val DarkOnSurface = Color(0xFFE6E9F0)
 val DarkOnSurfaceVariant = Color(0xFF9AA4B6)
 
+// ---- amoled ---------------------------------------------------------------------------------
+// Pure black at the edges, then a tight ladder of near-blacks for elevated surfaces. Keeping the
+// ladder monochrome (rather than the blue-grey of the dark palette) is the whole point of AMOLED.
+val AmoledSurfaceContainerLow = Color(0xFF050505)
+val AmoledSurfaceContainer = Color(0xFF0A0A0A)
+val AmoledSurfaceContainerHigh = Color(0xFF121212)
+val AmoledSurfaceContainerHighest = Color(0xFF1A1A1A)
+
 // ---- light ----------------------------------------------------------------------------------
 val LightBackground = Color(0xFFF5F7FA)
 val LightSurface = Color(0xFFFFFFFF)
@@ -39,6 +47,8 @@ val LightOutline = Color(0xFFCFD6E0)
 val LightOutlineVariant = Color(0xFFE2E7EE)
 
 val LightPrimary = Color(0xFF0E9F6E)
+// Retained for compatibility only: the light scheme now derives onPrimary from contrastOn(accent),
+// because white on this green was only 3.39:1.
 val LightOnPrimary = Color(0xFFFFFFFF)
 val LightSecondary = Color(0xFF0369A1)
 val LightOnSecondary = Color(0xFFFFFFFF)
@@ -48,6 +58,14 @@ val LightError = Color(0xFFBA1A1A)
 val LightOnBackground = Color(0xFF14181F)
 val LightOnSurface = Color(0xFF14181F)
 val LightOnSurfaceVariant = Color(0xFF5A6474)
+
+// ---- elevation ladder ------------------------------------------------------------------------
+// Material's Container tones run Lowest → Low → High → Highest. The top two need their own tokens
+// so an unrelated outline-colour change cannot silently invert the ladder.
+/** Dark mode keeps cards at a single elevation: Highest is the same tone as High. */
+val DarkSurfaceContainerHighest: Color = DarkSurfaceContainerHigh
+/** Light mode gains one small step from High to Highest (slightly darker, still neutral). */
+val LightSurfaceContainerHighest: Color = Color(0xFFE2E7EE)
 
 /** Muted strike-through price colour, tuned per theme. */
 val DarkMutedPrice = Color(0xFF7C8698)

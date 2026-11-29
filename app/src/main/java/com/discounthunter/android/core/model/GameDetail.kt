@@ -1,6 +1,7 @@
 package com.discounthunter.android.core.model
 
 import com.discounthunter.android.core.text.TitleKey
+import java.util.Locale
 
 data class PriceOverview(
     val finalPrice: Double,
@@ -21,18 +22,18 @@ data class StoreOffer(
     /** Present for Epic rows so the store deep link can be built. */
     val slug: String = "",
     /**
-     * The currency this offer is actually quoted in, when the store said.
+     * The currency this offer is actually quoted in, when the store said (e.g. `"GBP"`).
      *
-     * Blank means the store re-quotes for the requested region and the numbers are already in the
-     * user's chosen currency — true for Steam, which is asked for `cc=GB` and answers in pounds.
-     *
-     * GOG publishes in US dollars regardless of region, so its rows carry `"USD"` and the UI
-     * converts them. Without this the offers table labelled a dollar price with a euro sign, which
-     * is how one game ended up showing three different prices in three places.
+     * Blank means the store did not report one — never "use the user's symbol". The UI prints such
+     * a number without a borrowed symbol. NaN in [price] means no price was published at all.
      */
     val currencyCode: String = "",
 ) {
-    val isFree: Boolean get() = price <= Deal.FREE_EPSILON
+    /** False for NaN/negative amounts; unknown-price offers never win [GameDetail.bestOffer]. */
+    val hasKnownPrice: Boolean get() = PriceFormat.isKnownPrice(price)
+
+    /** NaN/negative with a 100% badge still means "Price unavailable", not free. */
+    val isFree: Boolean get() = hasKnownPrice && price <= Deal.FREE_EPSILON
 
     val showsRetailPrice: Boolean get() = retailPrice > price + Deal.PRICE_EPSILON
 
@@ -78,31 +79,25 @@ data class GameDetail(
     val epicUpcoming: Boolean,
 ) {
     /**
-     * The cheapest offer, compared in a single currency.
+     * The cheapest offer inside the same currency band, with no conversion.
      *
-     * ## Why this takes a target
-     *
-     * Comparing raw `price` across stores only works when they all quote the same currency. They do
-     * not: a Steam row asked for `cc=GB` comes back in pounds while a GOG row is always in dollars,
-     * so `minBy(price)` was comparing 4.99 pounds against 5.50 dollars and calling the pounds
-     * cheaper — which is how a game's "Best:" price disagreed between the wishlist, the feed and
-     * the detail page, each of which picked a different winner from the same list.
-     *
-     * Both sides are converted into [target] first. When no rate is available the raw amount is
-     * used, which is the best that can be done without inventing a number.
+     * There is no conversion any more: [target] and [fx] are accepted only so existing callers keep
+     * compiling. Raw amounts are only meaningful against other amounts quoted in the same currency,
+     * so offers are grouped by [StoreOffer.currencyCode] before prices are compared; different codes
+     * are ordered by the code itself rather than by incomparable numbers. Offers whose price is
+     * unknown (NaN or negative) never win, and a genuinely free offer leads the rest. Ties break on
+     * the store so the result is stable.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun bestOffer(target: String = "USD", fx: FxRates? = null): StoreOffer? =
-        offers.minWithOrNull(
-            compareBy(
+        offers.filter { it.hasKnownPrice }.minWithOrNull(
+            compareBy<StoreOffer>(
                 { if (it.isFree) 0 else 1 },
-                { comparablePrice(it, target, fx) },
+                { it.currencyCode.trim().uppercase(Locale.US) },
+                { it.price },
                 { it.store.ordinal },
             ),
         )
-
-    /** An offer's price expressed in [target], so mixed-currency rows can be ranked together. */
-    private fun comparablePrice(offer: StoreOffer, target: String, fx: FxRates?): Double =
-        fx?.let { it.convert(offer.price, offer.currencyCode, target) } ?: offer.price
 
     /**
      * True when at least one store actually told us something about this game.

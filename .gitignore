@@ -60,6 +60,11 @@ Desktop.ini
 logs/
 crashlytics-build.log
 
+# ---- Local AndroidForge verification state (not part of the release) --------
+.androidforge/
+conformance/
+.artifacts/
+
 # ---- Secrets ----------------------------------------------------------------
 secrets.properties
 .env

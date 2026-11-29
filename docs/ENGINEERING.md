@@ -6,7 +6,7 @@ Kotlin + Jetpack Compose, Material 3, single activity, bottom navigation, no Web
 The port keeps the behaviour of the PC app and fixes the bugs that were found in it while porting —
 most importantly the one where a game's detail page showed **another game's screenshots and
 trailers**. It also fixes a handful of bugs that only appear on a real device, listed at the bottom
-of this file and detailed in [DEV_NOTES.md](DEV_NOTES.md).
+of this file and detailed in [DEV_NOTES.md](../DEV_NOTES.md).
 
 ---
 
@@ -25,7 +25,7 @@ echo "sdk.dir=C:\\Users\\<you>\\AppData\\Local\\Android\\Sdk" > local.properties
 # release APK -> app/build/outputs/apk/release/app-release.apk  (R8 + resource shrinking)
 ./gradlew :app:assembleRelease
 
-# unit tests (334 tests, 26 suites)
+# unit tests (666 tests, 55 suites at last verified run)
 ./gradlew :app:testDebugUnitTest
 
 # lint (configured to fail the build on errors)
@@ -43,28 +43,48 @@ adb shell am start -n com.discounthunter.android/.MainActivity
 |---|---|
 | Application id | `com.discounthunter.android` (debug: `…android.debug`) |
 | minSdk / targetSdk | 24 (Android 7.0) / 36 |
-| Permissions | `INTERNET`, `ACCESS_NETWORK_STATE` — nothing else |
+| Permissions | `INTERNET`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `SCHEDULE_EXACT_ALARM`, `REQUEST_INSTALL_PACKAGES` |
 | Deep links | `https://store.steampowered.com/app/<id>`, `https://www.gog.com/en/game/<slug>`, `https://store.epicgames.com/p/<slug>`, and the app's own `discounthunter://<store>/<id>` |
 
 > `minSdk 24` is honoured by **core library desugaring**. The app uses `java.time` throughout
 > (`LocalDate` for the day strip, `Instant`/`ZoneId` for the giveaway schedule) and those types only
 > exist from API 26; without desugaring it compiles and then crashes on Android 7. Lint enforces this.
 
+The four permissions beyond network access are all tied to features in this app:
+`POST_NOTIFICATIONS` for deal alerts (asked for once after the intro, with a way back in Settings),
+`RECEIVE_BOOT_COMPLETED` to restore the alarm after a reboot, `SCHEDULE_EXACT_ALARM` for a punctual
+check (with an inexact, Doze-safe fallback when refused), and `REQUEST_INSTALL_PACKAGES` so the
+updater can hand a release to Android's own installer. None of them permits silent installation or
+background access to anything the user has not been told about.
+
 ### Release signing
 
-`assembleRelease` works on a clean checkout: when no keystore is configured the build falls back to
-the debug signing key so the APK is still installable. To sign properly, add `keystore.properties`
-to the project root (**not** committed):
+`assembleRelease` **hard-fails on a clean checkout**. There is no fallback to the shared debug key:
+a release APK signed with the wrong identity is not a release build, so the task stops with an
+explicit message telling you which credentials are missing. Debug builds need none of this.
 
-```properties
-STORE_FILE=release.keystore
-STORE_PASSWORD=…
-KEY_ALIAS=upload
-KEY_PASSWORD=…
-```
+Provide release signing in one of two ways:
 
-`STORE_FILE` / `KEYSTORE_PATH` / `STORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` as environment
-variables work too and take precedence.
+1. Add `keystore.properties` to the project root (**not** committed):
+
+   ```properties
+   STORE_FILE=release.keystore
+   STORE_PASSWORD=…
+   KEY_ALIAS=upload
+   KEY_PASSWORD=…
+   ```
+
+2. Or set the equivalent environment variables: `STORE_FILE` (or `KEYSTORE_PATH` as an alias),
+   `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+
+**`keystore.properties` takes precedence** over the environment: a value is read from the file
+first, and the environment variable is used only when the file is absent or the property is blank.
+`KEY_ALIAS` defaults to `upload` when omitted. `STORE_FILE` / `KEYSTORE_PATH` may be an absolute path
+or a path relative to the project root.
+
+> The `expected_cert_sha256` pin in `.androidforge/project.toml` is the local **debug** certificate,
+> used to verify the installed debug APK during conformance runs. It is not a release identity and
+> must not be treated as evidence of how a publishable APK was signed.
 
 ---
 
@@ -77,17 +97,24 @@ Five top-level destinations, reached from the bottom bar:
 | **Deals** | Today's discounts from Steam + GOG + Epic in one feed. A horizontal day strip jumps to the section for a day and marks days with giveaways starting or ending. Filter sheet: stores, free-only, min discount, title filter. Sort: discount depth, lowest price, title A–Z. Pull to refresh. |
 | **Search** | Cross-store search with best-deal detection — one row per game, showing the cheapest price and which stores matched. Recent searches are remembered. |
 | **Wishlist** | Followed games, sorted with live discounts first; rows show "on sale now" with price, store and percentage. Star/unstar, open details, get deal, clear all. |
-| **Settings** | Theme (system/light/dark), currency (USD/EUR/GBP), which stores to include, deals per store, trailer autoplay, prefer store apps, cache size + clear. |
+| **Settings** | Theme (system/light/dark), store region (US/DE/GB), which stores to include, deals per store, trailer autoplay, prefer store apps, cache size + clear. |
 | **Detail** | Full page for one game: hero art, description, screenshots (paged row + full-screen viewer), trailers, minimum/recommended requirements, genres/categories/features, developer/publisher/release date, a best-deal table across stores, and actions to open the store. |
+
+**Prices are regional, never converted.** The setting (US / DE / GB) chooses the storefront region
+queried; it is not a target currency. Every price is shown in the currency the store actually quoted,
+with that currency's symbol — no ECB rate fetch, no `~` estimate marker, and never a borrowed symbol.
+A store that publishes no usable price reads "Price unavailable"; the "Best" offer is the cheapest
+one with a known price, free leads, and unknown offers never win.
 
 Every list is a Compose lazy container keyed on a **stable identity** — the store-native id — never
 on index. All network work happens in `viewModelScope` / `Dispatchers.IO`; nothing touches the main
 thread. Every screen has explicit loading, empty and error states with a retry action.
 
-**Screen sizes.** The deal feed renders in a `LazyVerticalGrid` whose column count is derived from
-the available width (one column on a phone in portrait, two in landscape, up to three on a large
-tablet); the day strip and the sort/filter bar span the full width. Nothing is clipped or stretched
-at any size.
+**Screen sizes.** The app is portrait-only (`screenOrientation="portrait"` in the manifest), so the
+layout is tuned for a tall screen. The deal feed still renders in a `LazyVerticalGrid` whose column
+count follows the available width (one column on a phone, two or three on a large tablet); the day
+strip and the sort/filter bar span the full width. Nothing is clipped or stretched at a supported
+size.
 
 **Video and images play inside the page.** Tapping a trailer opens a player *inline* in the detail
 page — the page stays readable around it, and the trailer's tile stays tappable so another can be
@@ -168,36 +195,67 @@ dispatchers or timeouts — see "Artwork may not starve the content" below.
 
 ## Tests
 
-`./gradlew :app:testDebugUnitTest` — **334 tests, 26 suites, all passing.**
+`./gradlew :app:testDebugUnitTest` — **666 tests across 55 suites at the last verified run** (from
+`app/build/test-results/testDebugUnitTest/TEST-*.xml`). Re-run the task after adding tests for an
+authoritative count.
 
 | Suite | Tests | Covers |
 |---|---|---|
+| `AlarmScheduleTest` | 8 | When the deal-alert alarm may be (re)armed; an armed alarm is left alone |
+| `AlertDeliveryPolicyTest` | 8 | When a detected change may advance the watch record, including permission revoked |
+| `AlertDeliveryRulesTest` | 8 | Stale/fresh check rules, silenced channels, catch-up on permission grant, stable request codes |
+| `AlertStatusStoreTest` | 8 | The persisted last-check / next-check status record |
+| `BatteryOptimizationPolicyTest` | 3 | When Settings shows the battery-optimisation hint |
+| `ExactAlarmPolicyTest` | 9 | Exact-alarm permission and the inexact, Doze-safe fallback |
+| `NotificationPermissionPolicyTest` | 7 | The one-time permission prompt and "Not now" being remembered |
+| `SaleDetectorTest` | 24 | Sale and free-game detection; only changes are announced |
 | `TitleMatcherTest` | 22 | The reported bug: structural accept/reject, edit distance only for ranking |
-| `GameDetailRepositoryMediaTest` | 13 | Media ownership: `elden ring never shows metal eden screenshots`, concurrent loads, source filtering |
+| `BestOfferCurrencyTest` | 9 | The cheapest offer with a known price wins; the legacy currency arguments are inert |
+| `DealFilterTest` | 24 | Every filter and sort rule, wishlist ordering, edge inputs |
+| `DealModelTest` | 7 | Deal model invariants: free/NaN prices and retail-price comparisons |
+| `FxRatesTest` | 5 | The compatibility shim fetches no rates and returns amounts unchanged |
+| `GameDetailContentTest` | 6 | Telling "we learned something" from "nothing came back", which is what the empty page says |
 | `GameIdentityTest` | 17 | Identity parsing from URLs and routes; refusing to invent an identity |
-| `TrailerTest` | 9 | Playable vs hand-off; the query-string case; never advertising a control that cannot work |
-| `SteamServiceParsingTest` | 30 | appdetails + store-page parsing, wrong-app rejection, requirements cleanup, HLS trailers, age gate |
-| `GogParsingTest` | 24 | Catalogue/search parsing, slugs, price blocks, gallery, requirements |
-| `DealRepositoryTest` | 20 | Merge, dedupe by deal id, per-store failure warnings, empty feed |
-| `SearchRepositoryTest` | 19 | Cross-store merge, ranking, best-price pick, failure isolation and reporting |
-| `HttpClientTest` | 14 | Real sockets via MockWebServer: short bodies, the size cap, retries, 429, HTTP errors |
-| `StoreLinksTest` | 15 | Deep-link routing, the browser fallback order, including the no-store case |
-| `DealFilterTest` | 21 | Every filter and sort rule, wishlist ordering, edge inputs |
-| `CacheIsolationTest` | 19 | Cache keys cannot collide across games/stores; TTL and invalidation |
-| `WishlistKeyTest` | 18 | Exact store-id keys, normalised-title keys, the distinctive-title floor |
-| `WishlistToggleDecisionTest` | 6 | Starring a second game must not delete the first; cross-store toggling; short titles never match |
-| `RegexBraceSafetyTest` | 3 | No regex literal in `src/main` uses an unescaped brace (ICU rejects what the JVM accepts); trailer fields in any order |
-| `BestLiveDealTest` | 6 | A wishlist row quotes the store it saved from; another store only when that one is empty |
+| `PriceCurrencyTest` | 11 | Prices stay in the store's own currency; unknown amounts read "Price unavailable" |
 | `PriceHistoryCatalogTest` | 9 | A database is only offered for a game listed on a store it covers; URL shapes |
-| `GameDetailContentTest` | 8 | Telling "we learned something" from "nothing came back", which is what the empty page says |
 | `PriceHistorySummaryTest` | 7 | The empty-list case that killed every DLC is a named, tested branch |
-| `WishlistTimestampTest` | 4 | Epoch millis must not be read back as an `Int` |
-| StableItemKeyTest | 5 | Lazy-list keys are unique, which is what keeps Compose from throwing mid-layout |
-| SnapshotRegionTest | 6 | Snapshots cannot cross regions; clear really deletes them |
-| PriceCurrencyTest | 9 | A price is converted for the user's currency, and marked as an estimate |
-| SavedFirstRankTest | 10 | Saving a search result moves it to the top, cross-store too |
-| FxRatesTest | 10 | Rates are cached, fail soft, and cross pairs go through the base |
-| BestOfferCurrencyTest | 7 | The cheapest offer is picked after converting, not before |
+| `TrailerTest` | 9 | Playable vs hand-off; the query-string case; never advertising a control that cannot work |
+| `CacheIsolationTest` | 21 | Cache keys cannot collide across games/stores; TTL and invalidation |
+| `SnapshotRegionTest` | 11 | Snapshots cannot cross regions; clear really deletes them |
+| `EpicServiceTest` | 15 | Epic giveaways feed parsing, including duplicate slugs and schedule entries |
+| `GogParsingTest` | 32 | Catalogue/search parsing, slugs, price blocks, gallery, requirements |
+| `RegexBraceSafetyTest` | 3 | No regex literal in `src/main` uses an unescaped brace (ICU rejects what the JVM accepts); trailer fields in any order |
+| `HttpClientTest` | 16 | Real sockets via MockWebServer: short bodies, the size cap, retries, 429, HTTP errors |
+| `DealRepositoryTest` | 30 | Merge, dedupe by deal id, per-store failure warnings, empty feed |
+| `GameDetailRepositoryMediaTest` | 19 | Media ownership: `elden ring never shows metal eden screenshots`, concurrent loads, source filtering |
+| `SearchRepositoryTest` | 25 | Cross-store merge, ranking, failure isolation and reporting |
+| `StableItemKeyTest` | 5 | Lazy-list keys are unique, which is what keeps Compose from throwing mid-layout |
+| `SettingsRepositoryTest` | 17 | DataStore settings round-trip and reset behaviour |
+| `DeviceRegionTest` | 8 | Region/steam-country selection used for store requests |
+| `WishlistTimestampTest` | 8 | Epoch millis must not be read back as an `Int` |
+| `SteamServiceParsingTest` | 42 | appdetails + store-page parsing, wrong-app rejection, requirements cleanup, HLS trailers, age gate |
+| `StoreLinksTest` | 17 | Deep-link routing, the browser fallback order, including the no-store case |
+| `BestLiveDealTest` | 14 | A wishlist row quotes the store it saved from; another store only when that one is empty |
+| `WishlistKeyTest` | 24 | Exact store-id keys, normalised-title keys, the distinctive-title floor |
+| `WishlistMatchingTest` | 3 | Matching saved games across store keys and titles, including the edition guard |
+| `WishlistToggleDecisionTest` | 9 | Starring a second game must not delete the first; cross-store toggling; short titles never match |
+| `DealsViewModelTest` | 10 | Deals-feed view-model state transitions |
+| `SavedFirstRankTest` | 13 | Saving a search result moves it to the top, cross-store too |
+| `AccentTest` | 11 | Accent colour selection and text contrast |
+| `AppFontTest` | 4 | Every bundled font id resolves to a bundled font |
+| `WishlistFeedTest` | 3 | Wishlist rows stay consistent with the deals feed |
+| `WishlistSubtitleTest` | 5 | The wishlist's saved/on-sale subtitle text |
+| `WishlistViewModelTest` | 9 | Wishlist state and star interactions in the view model |
+| `ApkDownloaderUrlPolicyTest` | 5 | Update-download URL policy: only official release assets |
+| `AppVersionTest` | 17 | Comparing installed and published versions |
+| `GitHubHostInterceptorTest` | 3 | Release-download redirects are confined to GitHub hosts; look-alike hosts are refused |
+| `GitHubReleaseServiceTest` | 12 | Parsing release metadata from GitHub's public API |
+| `InstallConfirmationDecisionTest` | 6 | When the installer confirmation is required and how it is handled |
+| `InstallResultsStoreTest` | 8 | Persisting install results across process restarts |
+| `InstallStatusReceiverTest` | 5 | Install-result receiver mapped to UI status |
+| `ReleaseAssetSelectorTest` | 10 | Picking the APK asset from a release |
+| `ReleaseNotesFormatterTest` | 18 | Rendering the small Markdown subset used for release notes |
+| `UpdatePromptPolicyTest` | 7 | When the app offers an update prompt |
 
 Run a single suite:
 
@@ -334,10 +392,12 @@ Run a single suite:
     point.
 38. **Changing currency did not change prices.** The feed never reloaded when the Steam region
     changed, and day snapshots were not region-scoped, so a past day served the previous currency's
-    figures. Both fixed; Steam now genuinely re-quotes (`$0.49` becomes `€0.54` for DE).
+    figures. Both fixed; Steam genuinely re-quotes for the selected region (`$0.49` becomes `€0.54`
+    for DE) — the setting selects a storefront, it does not convert an amount.
 39. **The app relabelled prices it had not converted.** GOG's catalogue ignores a `currency`
     parameter, so `$0.49` was displayed as `€0.49` — a different price, not a converted one. Prices
-    now carry the currency the store actually quoted and are labelled with it (`$0.49 USD`).
+    were changed to carry the currency the store actually quoted. The later redesign dropped
+    relabelling along with conversion — DEV_NOTES §4.49.
 40. **"Delete all app data" left the snapshots behind.** `clear()` walked one flat directory level,
     and `File.delete` on a non-empty directory fails silently on Android. `prune` and `sizeBytes`
     were wrong for the same reason and under-reported the cache size.
@@ -358,12 +418,15 @@ Run a single suite:
     region is asked for - `currency`, `currency_code`, `userSelectedCurrency` and `locale`+`country`
     were each tried and all still answer `"currency":"USD"`. An earlier fix relabelled dollars with a
     euro sign (a false price); the fix after that labelled them `$0.49 USD` (honest, but the setting
-    changed nothing). The app now **converts**, using the ECB's daily reference rates via
-    `frankfurter.app`, and marks the result with `~` and a note naming the rate's date.
+    changed nothing). The app then **converted**, using the ECB's daily reference rates via
+    `frankfurter.app`, and marked the result with `~` and a note naming the rate's date. Conversion
+    was later removed entirely in favour of region-only prices — DEV_NOTES §4.49.
 44. **"Best:" picked a different winner on every screen.** `GameDetail.bestOffer` ranked offers by raw
     `price`, which is meaningless when a Steam row is in pounds and a GOG row is in dollars -
     4.99 pounds was being called cheaper than 5.50 dollars. `StoreOffer` had no currency field at all,
-    so it could not have been fixed without one. Both sides are now converted before comparing.
+    so it could not have been fixed without one. Both sides were converted before comparing at the
+    time; with conversion removed, "Best" is now the cheapest offer with a known price, and an
+    unknown price never wins.
 45. **The offers table passed the target currency where the source belonged,** so a GOG row printed as
     `£0.49` with no conversion behind it - the original false price, wearing the fix's clothes.
     `DealsUiState.fxRates` and the wishlist factory were also declared-but-unassigned, leaving rates
@@ -416,7 +479,7 @@ Run a single suite:
     wishlist, but the worker returned early. The early return is gone.
 53. **"Delete all app data" left the alert records behind.** It now clears the watch state and the
     status record, resets the in-memory status, and restarts the default schedule.
-Full write-up with the reasoning in [DEV_NOTES.md](DEV_NOTES.md).
+Full write-up with the reasoning in [DEV_NOTES.md](../DEV_NOTES.md).
 
 
 ---

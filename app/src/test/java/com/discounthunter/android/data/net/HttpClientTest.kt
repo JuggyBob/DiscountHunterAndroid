@@ -92,6 +92,18 @@ class HttpClientTest {
     }
 
     @Test
+    fun `a chunked body with no content length is capped after reading`() = runTest {
+        // Chunked transfer reports contentLength == -1, so the declared-size check cannot help.
+        // The post-read byte check must still reject it.
+        val oversized = "x".repeat(HttpClient.MAX_RESPONSE_BYTES.toInt() + 1)
+        server.enqueue(MockResponse().setChunkedBody(oversized, 64 * 1024))
+
+        val result = client.getText(url())
+
+        assertEquals(Outcome.Reason.MALFORMED, (result as Outcome.Failure).reason)
+    }
+
+    @Test
     fun `a body right at the cap is still accepted`() = runTest {
         server.enqueue(MockResponse().setBody("x".repeat(HttpClient.MAX_RESPONSE_BYTES.toInt())))
 
@@ -185,5 +197,33 @@ class HttpClientTest {
 
         assertTrue(good is Outcome.Success)
         assertEquals(Outcome.Reason.MALFORMED, (bad as Outcome.Failure).reason)
+    }
+
+    @Test
+    fun `json parsing runs on the IO dispatcher, not the caller's`() = runTest {
+        // ViewModels call getJson from Main. The parse used to run there too, so a large store page
+        // janked the UI; it must now be dispatched to Dispatchers.IO. Inject a parser that records
+        // its thread so this is observable even though the real Json object has no such hook.
+        server.enqueue(MockResponse().setBody("""{"a":1}"""))
+        val callerThread = Thread.currentThread().name
+        var parseThread = ""
+
+        val tracking = HttpClient(
+            okHttp(maxRetries = 0),
+            maxRetries = 0,
+            parseJson = { text ->
+                parseThread = Thread.currentThread().name
+                com.discounthunter.android.core.text.Json.parse(text)
+            },
+        )
+
+        val result = tracking.getJson(url())
+
+        assertTrue(result is Outcome.Success)
+        assertTrue(
+            "JSON was parsed on '$parseThread' (caller was '$callerThread'); " +
+                "expected a Dispatchers.IO worker thread",
+            parseThread.startsWith("DefaultDispatcher-worker"),
+        )
     }
 }

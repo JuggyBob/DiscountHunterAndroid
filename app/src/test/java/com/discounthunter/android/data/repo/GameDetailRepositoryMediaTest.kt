@@ -6,7 +6,10 @@ import com.discounthunter.android.core.model.GameReference
 import com.discounthunter.android.core.model.Screenshot
 import com.discounthunter.android.core.model.StoreId
 import com.discounthunter.android.data.gog.GogGameDetails
+import com.discounthunter.android.data.net.Outcome
+import com.discounthunter.android.data.source.EpicSource
 import com.discounthunter.android.data.source.FakeEpic
+import com.discounthunter.android.data.source.GogSource
 import com.discounthunter.android.data.source.FakeGog
 import com.discounthunter.android.data.source.FakeSteam
 import com.discounthunter.android.data.source.gogProduct
@@ -439,12 +442,144 @@ class GameDetailRepositoryMediaTest {
         )
     }
 
+    // ---------------------------------------------------------------- honest prices
+
+    @Test
+    fun `a price-less product is not turned into a free offer`() = runTest {
+        val gog = FakeGog(
+            searchByQuery = mapOf(
+                "no price game" to listOf(
+                    gogProduct("no_price", "No Price Game").copy(price = Double.NaN),
+                ),
+            ),
+        )
+        val detail = repository(gog = gog).load(
+            GameReference(requireNotNull(GameIdentity.gog("no_price")), "No Price Game"),
+            country,
+        )
+
+        assertEquals(1, detail.offers.size)
+        assertTrue(detail.offers.single().price.isNaN())
+        assertNull(detail.bestOffer())
+        assertFalse(detail.offers.any { it.isFree })
+    }
+
+    @Test
+    fun `no fallback url alone invents a zero-price offer`() = runTest {
+        val detail = repository().load(
+            GameReference(
+                identity = requireNotNull(GameIdentity.steam(777)),
+                title = "Missing Game",
+                originUrl = "https://store.steampowered.com/app/777/",
+            ),
+            country,
+        )
+
+        assertTrue(detail.offers.isEmpty())
+        assertNull(detail.bestOffer())
+    }
+
+    @Test
+    fun `one offer per store wins by lowest known price`() = runTest {
+        val steam = FakeSteam(
+            searchByQuery = mapOf("elden ring" to listOf(steamHit(ELDEN_RING_APP_ID, "Elden Ring"))),
+            detailsByAppId = mapOf(
+                ELDEN_RING_APP_ID.toString() to steamDetails(
+                    appId = ELDEN_RING_APP_ID,
+                    name = "Elden Ring",
+                    finalPrice = 59.99,
+                    initialPrice = 59.99,
+                ),
+            ),
+        )
+        val gog = FakeGog(
+            searchByQuery = mapOf(
+                "elden ring" to listOf(
+                    gogProduct("elden_ring", "Elden Ring", price = 19.99),
+                    gogProduct("elden_ring", "Elden Ring", price = 9.99),
+                ),
+            ),
+        )
+
+        val detail = repository(steam, gog).load(
+            GameReference(requireNotNull(GameIdentity.gog("elden_ring")), "Elden Ring"),
+            country,
+        )
+
+        assertEquals(1, detail.offers.count { it.store == StoreId.GOG })
+        assertEquals(9.99, detail.offers.first { it.store == StoreId.GOG }.price, 0.001)
+        assertEquals(StoreId.GOG, detail.bestOffer()?.store)
+    }
+
+    @Test
+    fun `a price-only load skips the gog title probe download`() = runTest {
+        val gog = ProbeRecordingGog(
+            FakeGog(
+                searchByQuery = mapOf(
+                    "some game" to listOf(gogProduct("some_game", "Some Game", price = 9.99)),
+                ),
+            ),
+        )
+
+        val offer = repository(gog = gog).livePriceFor(
+            GameReference(requireNotNull(GameIdentity.gog("some_game")), "Some Game"),
+            country,
+        )
+
+        assertEquals(0, gog.probes)
+        assertEquals(9.99, offer?.price ?: 0.0, 0.001)
+    }
+
+    @Test
+    fun `a full load still probes the gog title`() = runTest {
+        val gog = ProbeRecordingGog(FakeGog())
+
+        repository(gog = gog).load(
+            GameReference(requireNotNull(GameIdentity.gog("some_game")), "Some Game"),
+            country,
+        )
+
+        assertEquals(1, gog.probes)
+    }
+
+    @Test
+    fun `the region is forwarded to the epic feed`() = runTest {
+        val epic = CountryRecordingEpic()
+        repository(epic = epic).load(
+            GameReference(requireNotNull(GameIdentity.epic("some_game")), "Some Game"),
+            "DE",
+        )
+
+        assertEquals(listOf("DE"), epic.requestedCountries)
+    }
+
+    /** Counts the page-title probe so a price-only load can be shown to skip it. */
+    private class ProbeRecordingGog(private val delegate: FakeGog) : GogSource by delegate {
+        var probes = 0
+
+        override suspend fun probePageTitle(slug: String): String {
+            probes += 1
+            return delegate.probePageTitle(slug)
+        }
+    }
+
+    private class CountryRecordingEpic : EpicSource {
+        val requestedCountries = mutableListOf<String>()
+
+        override suspend fun fetchFreeGames(country: String): Outcome<List<com.discounthunter.android.core.model.EpicGiveaway>> {
+            requestedCountries += country
+            return Outcome.Success(emptyList())
+        }
+
+        override fun pageUrl(identity: GameIdentity) = ""
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun repository(
         steam: FakeSteam = FakeSteam(),
-        gog: FakeGog = FakeGog(),
-        epic: FakeEpic = FakeEpic(),
+        gog: GogSource = FakeGog(),
+        epic: EpicSource = FakeEpic(),
     ) = GameDetailRepository(steam, gog, epic)
 
     /**

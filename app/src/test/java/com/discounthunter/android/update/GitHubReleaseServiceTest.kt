@@ -1,11 +1,22 @@
 package com.discounthunter.android.update
 
+import com.discounthunter.android.data.cache.PayloadCache
+import com.discounthunter.android.data.net.HttpClient
+import com.discounthunter.android.data.net.Outcome
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.io.IOException
 
 /**
  * Reading the GitHub latest-release response.
@@ -127,5 +138,81 @@ class GitHubReleaseServiceTest {
             "https://api.github.com/repos/JuggyBob/DiscountHunterAndroid/releases/latest",
             GitHubReleaseService.API_URL,
         )
+    }
+
+    /**
+     * A canned network: the count proves whether a request was actually made, which is the whole
+     * difference between an automatic and a manual check.
+     */
+    private class FakeNetwork(private val body: String?) {
+        var requests = 0
+            private set
+
+        fun httpClient(): HttpClient {
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                requests++
+                val payload = body ?: throw IOException("offline")
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(payload.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }.build()
+            return HttpClient(client, maxRetries = 0)
+        }
+    }
+
+    @Test
+    fun `a manual check goes to the network even when the cache is fresh`() = runBlocking {
+        var now = 1_000L
+        val network = FakeNetwork(body)
+        val cache = PayloadCache(File(createTempDir(), "release-cache"), clock = { now })
+        val service = GitHubReleaseService(network.httpClient(), cache, clock = { now })
+
+        assertTrue(service.latest(allowCache = true) is Outcome.Success)
+        assertEquals(1, network.requests)
+
+        // Still inside the 30-minute freshness window: automatic reuses the copy, manual does not.
+        now += 60_000L
+        assertTrue(service.latest(allowCache = true) is Outcome.Success)
+        assertEquals("automatic check must use a fresh cache", 1, network.requests)
+        assertTrue(service.latest(allowCache = false) is Outcome.Success)
+        assertEquals("manual check must bypass the cache", 2, network.requests)
+    }
+
+    @Test
+    fun `a stale copy is still usable when the network is offline`() = runBlocking {
+        var now = 1_000L
+        val network = FakeNetwork(body)
+        val cache = PayloadCache(File(createTempDir(), "release-cache"), clock = { now })
+        val service = GitHubReleaseService(network.httpClient(), cache, clock = { now })
+
+        assertTrue(service.latest() is Outcome.Success)
+        assertEquals(1, network.requests)
+
+        // Well past the 30-minute freshness TTL but inside the long fallback TTL.
+        now += 2 * 60 * 60 * 1000L
+        val offline = FakeNetwork(null)
+        val offlineService = GitHubReleaseService(offline.httpClient(), cache, clock = { now })
+        val result = offlineService.latest()
+
+        assertTrue("the cached release should survive an offline check", result is Outcome.Success)
+        assertEquals("v1.1.0", (result as Outcome.Success).value.tagName)
+        assertEquals(1, offline.requests)
+    }
+
+    @Test
+    fun `an automatic check refetches once the cached copy is stale`() = runBlocking {
+        var now = 1_000L
+        val network = FakeNetwork(body)
+        val cache = PayloadCache(File(createTempDir(), "release-cache"), clock = { now })
+        val service = GitHubReleaseService(network.httpClient(), cache, clock = { now })
+
+        assertTrue(service.latest() is Outcome.Success)
+        now += 60 * 60 * 1000L
+        assertTrue(service.latest(allowCache = true) is Outcome.Success)
+        assertEquals("a stale copy must not skip the network", 2, network.requests)
     }
 }

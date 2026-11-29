@@ -3,13 +3,14 @@ package com.discounthunter.android.data.settings
 import com.discounthunter.android.core.model.StoreId
 
 /** Appearance preference. [SYSTEM] follows the platform's dark-mode setting. */
-enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class ThemeMode { SYSTEM, LIGHT, DARK, AMOLED }
 
 /**
- * Display currency.
+ * A legacy, user-selected region.
  *
- * Each value carries the Steam country code it implies, because Steam prices and availability are
- * region-specific — the desktop app used exactly this pairing.
+ * Kept only so an existing DataStore file still decodes; the app now derives its region from the
+ * device locale (`DeviceRegion`) and no screen writes or reads this choice. Prices are never
+ * converted or relabelled — every store shows the currency it quoted.
  */
 enum class CurrencyCode(val code: String, val symbol: String, val steamCountry: String) {
     USD("USD", "$", "US"),
@@ -21,6 +22,10 @@ enum class CurrencyCode(val code: String, val symbol: String, val steamCountry: 
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val currency: CurrencyCode = CurrencyCode.USD,
+    /** ARGB accent colour as `#AARRGGBB`, or null to use the built-in savings green. */
+    val accentColorHex: String? = null,
+    /** Id of one of the 15 bundled fonts; `jetbrains_mono` is JetBrains Mono. */
+    val fontId: String = "inter",
     val enabledStores: Set<StoreId> = StoreId.MAJOR.toSet(),
     /** How many deals to request per store. */
     val dealLimit: Int = DEFAULT_DEAL_LIMIT,
@@ -28,6 +33,10 @@ data class AppSettings(
     val autoplayTrailers: Boolean = false,
     /** Prefer a store's own app over the browser when both are available. */
     val preferStoreApps: Boolean = true,
+    /** Whether to check for a newer release when the app starts. */
+    val autoCheckUpdates: Boolean = false,
+    /** Release tag whose "new version" prompt the user dismissed, so it is never shown again. */
+    val dismissedUpdateVersion: String? = null,
     /**
      * Whether to check for sales and free games in the background.
      *

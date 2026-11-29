@@ -47,8 +47,13 @@ class WatchStateStore(
             val temp = File(file.parentFile, "${file.name}.tmp")
             temp.writeText(serialize(state))
             if (!temp.renameTo(file)) {
-                file.writeText(serialize(state))
-                temp.delete()
+                // Keep the write atomic: deleting the old file first and moving the complete sibling
+                // into place can only lose the record (safe: next check re-baselines), never leave
+                // a half-written file that reads as a wrong "already announced" fingerprint.
+                runCatching { file.delete() }
+                if (!temp.renameTo(file)) {
+                    runCatching { temp.delete() }
+                }
             }
         }
     }

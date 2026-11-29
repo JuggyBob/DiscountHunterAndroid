@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.discounthunter.android.diagnostics.AppLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -74,12 +76,14 @@ class ApkInstaller(
     /**
      * Creates an install session for [file] and commits it.
      *
-     * Returns false when the session could not be created or written, in which case nothing has
-     * been installed and the caller can say so.
+     * Copying the APK and fsyncing the session are disk I/O, so this suspends and moves that work
+     * to [Dispatchers.IO]. Callers must call it from a coroutine. Returns false when the session
+     * could not be created or written, in which case nothing has been installed and the caller can
+     * say so.
      */
-    fun install(file: File): Boolean {
+    suspend fun install(file: File): Boolean = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
-        return try {
+        try {
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             // The package being installed is this one. Stating it lets the system refuse an
             // attempt to replace the application with something else.

@@ -13,6 +13,7 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.discounthunter.android.diagnostics.AppLog
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -92,6 +93,69 @@ object DealAlertScheduler {
         AppLog.i("Alerts: monitoring scheduled (every $CHECK_INTERVAL_MINUTES min)")
     }
 
+    /**
+     * Re-arms the alarm after the exact-alarm permission was granted.
+     *
+     * This cannot be a plain [start]: [AlarmSchedule.shouldArm] deliberately leaves a pending alarm
+     * alone, so an inexact alarm armed before the grant would stay inexact until it next fired (an
+     * hour from then). Cancelling first removes both the platform token and the stored due time, and
+     * [scheduleAlarm] called with `force = true` then arms a fresh exact alarm immediately.
+     *
+     * Also records that the request was shown, so the app does not send the user to system settings
+     * again on every launch.
+     */
+    fun refreshAlarmAfterPermissionGrant(context: Context) {
+        AppLog.i("Alerts: exact-alarm permission granted, refreshing the alarm")
+        cancelAlarm(context)
+        scheduleAlarm(context, force = true)
+        markExactAlarmPrompted(context)
+    }
+
+    /**
+     * Queues a check on app start if the last recorded one is old enough to be untrustworthy.
+     *
+     * WorkManager's periodic request keeps its network constraint — that constraint is what makes
+     * the worker wait for connectivity instead of failing — but it is also why Doze can defer the
+     * check for hours. The exact alarm is the punctual path; this foreground re-check is the second
+     * half of that path, catching a device whose alarm was lost or delayed while the app was closed.
+     * Overlapping runs are safe: the worker serialises them with a mutex, and [AlertDeliveryPolicy]
+     * stops an undelivered discovery from being marked as announced.
+     *
+     * @param statusFile the status file owned by the app container. The default keeps a standalone
+     *   call (from a test or a receiver) usable without construction of the whole graph.
+     * @return true when a check was actually queued.
+     */
+    suspend fun enqueueNowIfStale(
+        context: Context,
+        statusFile: File = File(
+            context.applicationContext.filesDir,
+            AlertStatusStore.FILE_RELATIVE_PATH,
+        ),
+    ): Boolean {
+        val last = runCatching { AlertStatusStore(statusFile).load() }.getOrNull()
+        val stale = AlertStaleness.isStale(
+            last = last,
+            now = System.currentTimeMillis(),
+            intervalMillis = CHECK_INTERVAL_MINUTES * 60_000L,
+        )
+        if (!stale) {
+            AppLog.i("Alerts: the last check is recent, so no start-up check was queued")
+            return false
+        }
+        AppLog.i("Alerts: the last check is stale, queueing a start-up check")
+        enqueueNow(context)
+        return true
+    }
+
+    /** Whether the one-time exact-alarm request has already been shown. */
+    fun exactAlarmPrompted(context: Context): Boolean =
+        schedulePrefs(context).getBoolean(KEY_EXACT_ALARM_PROMPTED, false)
+
+    /** Remembers that the one-time exact-alarm request was shown. */
+    fun markExactAlarmPrompted(context: Context) {
+        schedulePrefs(context).edit().putBoolean(KEY_EXACT_ALARM_PROMPTED, true).apply()
+    }
+
     /** Stops monitoring and cancels anything already queued. */
     fun stop(context: Context) {
         runCatching { WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK) }
@@ -155,19 +219,28 @@ object DealAlertScheduler {
 
     /** Arms the alarm, exact when permitted and inexact when not. Returns true when it took. */
     private fun arm(manager: AlarmManager, triggerAt: Long, pending: PendingIntent): Boolean {
+        val mode = ExactAlarmPolicy.alarmMode(Build.VERSION.SDK_INT, canScheduleExact(manager))
         return try {
-            if (canScheduleExact(manager)) {
-                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
-            } else {
-                // Inexact, but still delivered inside a Doze window, and it needs no permission.
-                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+            when (mode) {
+                ExactAlarmPolicy.AlarmMode.EXACT -> {
+                    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+                    AppLog.i("Alerts: armed exact alarm")
+                }
+
+                ExactAlarmPolicy.AlarmMode.INEXACT -> {
+                    // Inexact, but still delivered inside a Doze window, and it needs no permission.
+                    manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+                    AppLog.i("Alerts: armed inexact alarm")
+                }
             }
             true
         } catch (error: SecurityException) {
             // The exact-alarm permission was revoked between the check and the call.
             AppLog.w("Alerts: exact alarms are not permitted, falling back to an inexact alarm")
-            runCatching { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending) }
-                .isSuccess
+            runCatching {
+                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+                AppLog.i("Alerts: armed inexact alarm")
+            }.isSuccess
         } catch (error: Exception) {
             AppLog.e("Alerts: the next check could not be armed", error)
             false
@@ -182,20 +255,23 @@ object DealAlertScheduler {
      * feed takes longer than that. WorkManager runs it properly, off the main thread, with the
      * process allowed to be started for it.
      *
-     * ## Why this is not a unique work name
+     * ## Why a unique name with `APPEND_OR_REPLACE`
      *
-     * Both obvious policies are wrong, and both were wrong in practice before this was settled:
+     * Checks are requested from several places — the alarm, the periodic worker's fallback, app
+     * start-up, boot, and the two permission dialogs. Enqueuing each one separately let an offline
+     * device build up a backlog: every request waited for the same network constraint, and when
+     * connectivity returned they all ran in a row, fetching the same feed over and over.
      *
-     *  * `REPLACE` cancels whatever is already running. The alarm and the periodic worker can
-     *    fire within seconds of each other, and that turned into a cancellation storm where each
-     *    new request killed the one that had just started, so no check ever completed.
-     *  * `KEEP` never cancels, but a work that is stuck in a queued state — waiting for a network
-     *    that is not coming, say — blocks every later request under the same name. The checks
-     *    then stop happening, silently, and nothing says why.
+     * A unique name with [ExistingWorkPolicy.APPEND_OR_REPLACE] keeps the requests from piling up.
+     * `KEEP` was tried and is wrong: a check stuck in a queued state (waiting for a network that is
+     * not coming) would block every later check under the same name, silently stopping alerts.
+     * `REPLACE` is wrong too: the alarm and periodic worker can fire seconds apart, and cancelling
+     * a run that has just started caused a storm in which no check ever completed. `APPEND_OR_REPLACE`
+     * appends while the earlier request is queued, and replaces it once it has started or finished —
+     * which is exactly the offline-backlog case.
      *
-     * So the request is simply enqueued. Overlapping runs are harmless: the notification for a
-     * game is posted under that game's own tag and id, so a second post *replaces* the first
-     * rather than adding to the shade. The user sees one notification either way.
+     * Overlapping runs are still harmless: the notification for a game is posted under that game's
+     * own tag and id, so a second post *replaces* the first rather than adding to the shade.
      */
     fun enqueueNow(context: Context) {
         val request = OneTimeWorkRequestBuilder<DealAlertWorker>()
@@ -208,8 +284,13 @@ object DealAlertScheduler {
             .addTag(ONE_TIME_WORK)
             .build()
 
-        runCatching { WorkManager.getInstance(context).enqueue(request) }
-            .onFailure { AppLog.e("Alerts: could not queue a check", it) }
+        runCatching {
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                ONE_TIME_WORK,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                request,
+            )
+        }.onFailure { AppLog.e("Alerts: could not queue a check", it) }
     }
 
     private fun createAlarmIntent(context: Context): PendingIntent {
@@ -256,6 +337,27 @@ object DealAlertScheduler {
     private const val REQUEST_CODE = 7311
     private const val SCHEDULE_PREFS = "deal_alert_schedule"
     private const val KEY_NEXT_ALARM_AT = "next_alarm_at"
+    private const val KEY_EXACT_ALARM_PROMPTED = "exact_alarm_prompted"
+}
+
+/**
+ * Decides whether the recorded result is a trustworthy "recent check".
+ *
+ * A check that ended with `FEED_EMPTY` or `FAILED` did not actually establish that everything is up
+ * to date: the stores may have been down, or the worker may have thrown before it inspected
+ * anything. Treating either as fresh suppressed the start-up catch-up check for a whole hour. Pure
+ * so the rule can be tested without a file or a clock.
+ */
+object AlertStaleness {
+
+    /** True when a check should be queued now. */
+    fun isStale(last: AlertRunStatus?, now: Long, intervalMillis: Long): Boolean {
+        if (last == null) return true
+        if (last.outcome == AlertCheckOutcome.FEED_EMPTY || last.outcome == AlertCheckOutcome.FAILED) {
+            return true
+        }
+        return now - last.checkedAt >= intervalMillis
+    }
 }
 
 /**

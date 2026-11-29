@@ -2,6 +2,7 @@ package com.discounthunter.android.alerts
 
 import com.discounthunter.android.core.model.Deal
 import com.discounthunter.android.core.model.GameIdentity
+import com.discounthunter.android.core.model.ScheduleStatus
 import com.discounthunter.android.core.model.StoreId
 import com.discounthunter.android.core.model.WishlistEntry
 import com.discounthunter.android.data.wishlist.representsSame
@@ -318,6 +319,41 @@ class SaleDetectorTest {
         )
 
         assertEquals(1, nowDiscounted.sales.size)
+    }
+
+    @Test
+    fun `an upcoming giveaway is not announced as free`() {
+        // Epic publishes next week's games in the same feed. They are announcements, not claimable
+        // offers, so neither the free path nor the sale path may fire for them.
+        val upcoming = deal("1", "Upcoming Free", free = true)
+            .copy(scheduleStatus = ScheduleStatus.UPCOMING)
+        val before = detect(emptyList(), emptyList(), WatchState(initialised = true))
+        val after = detect(listOf(saved(upcoming)), listOf(upcoming), before.nextState)
+
+        assertTrue(after.freeGames.isEmpty())
+        assertTrue(after.sales.isEmpty())
+    }
+
+    @Test
+    fun `an upcoming discounted deal is not announced as a sale`() {
+        val entry = saved(deal("1", "Elden Ring"))
+        val upcoming = deal("1", "Elden Ring", percent = 80.0)
+            .copy(scheduleStatus = ScheduleStatus.UPCOMING)
+        val before = detect(listOf(entry), emptyList(), WatchState())
+        val after = detect(listOf(entry), listOf(upcoming), before.nextState)
+
+        assertTrue(after.sales.isEmpty())
+        assertTrue(after.nextState.announcedSales.isEmpty())
+    }
+
+    @Test
+    fun `a deal with no published price is not announced`() {
+        val unknown = deal("1", "Mystery Game").copy(salePrice = Double.NaN, savingsPercent = 100.0)
+        val before = detect(emptyList(), emptyList(), WatchState(initialised = true))
+        val after = detect(listOf(saved(unknown)), listOf(unknown), before.nextState)
+
+        assertTrue(after.sales.isEmpty())
+        assertTrue(after.freeGames.isEmpty())
     }
 
     // ------------------------------------------------------------------ free games

@@ -42,10 +42,10 @@ class PriceHistorySummaryTest {
     }
 
     @Test
-    fun `a point dated in the future does not go negative`() {
+    fun `a point dated in the future reads as zero days ago`() {
         val summary = summarizePriceHistory(listOf(point(today + 2, 1.0)), today)
 
-        assertEquals(-2L, (summary as PriceHistorySummary.Single).daysAgo)
+        assertEquals(0L, (summary as PriceHistorySummary.Single).daysAgo)
     }
 
     @Test

@@ -24,6 +24,7 @@
 
     <string name="discount_all">All discounts</string>
     <string name="discount_free">Free only</string>
+    <!-- No format arguments here: a literal percent sign is a single %. -->
     <string name="discount_over_75">75%% and up</string>
     <string name="discount_over_50">50%% and up</string>
     <string name="discount_over_25">25%% and up</string>
@@ -66,18 +67,21 @@
     <string name="intro_4_caption">Told the moment it drops</string>
     <string name="intro_5_title">Price history</string>
     <string name="intro_5_body">Every price this device has recorded for a game, charted over time — with a link to SteamDB, EGData, GOG Database and the rest for the full history.</string>
-    <string name="intro_5_caption">Know if it is a good deal</string>    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="intro_5_caption">Know if it is a good deal</string>
+
+    <string name="settings_diagnostics">Diagnostics</string>
     <string name="settings_export_logs_title">Export logs</string>
     <string name="settings_export_logs_body">Saves the last few hundred app messages plus your device and memory info to a text file you can share, so a bug report can include what happened before it went wrong. No personal data is recorded.</string>
     <string name="settings_export_logs">Export logs</string>
-    <string name="settings_currency_note">Sets the region prices are requested in. Steam and Epic re-quote in that currency; GOG does not, so its prices keep their own currency and are labelled with it.</string>
     <string name="settings_delete_data">Delete all app data</string>
     <string name="settings_delete_data_title">Delete everything</string>
     <string name="settings_delete_data_body">Wishlist, recent searches, cached pages and saved price history. Your settings go too, and the intro pages come back on the next launch.</string>
     <string name="settings_delete_data_confirm_title">Delete all app data?</string>
     <string name="settings_delete_data_confirm_body">This permanently removes your wishlist, recent searches, cached pages, price history and every setting on this device. It cannot be undone.</string>
     <string name="settings_delete_data_confirm_yes">Delete everything</string>
-    <string name="settings_delete_data_confirm_no">Keep my data</string>    <string name="detail_no_data_title">No details available</string>
+    <string name="settings_delete_data_confirm_no">Keep my data</string>
+
+    <string name="detail_no_data_title">No details available</string>
     <string name="detail_no_data_message">None of the stores we track has a page for this game, or they all failed to answer. The price buttons below still open the store.</string>
     <string name="detail_price_history">Price history</string>
     <string name="detail_price_history_source">Source</string>
@@ -108,21 +112,47 @@
     <string name="settings_title">Settings</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_theme">Theme</string>
-    <string name="settings_currency">Currency</string>
     <string name="settings_stores">Included stores</string>
     <string name="settings_deals">Deal feed</string>
     <string name="settings_page_size">Deals to request</string>
     <string name="settings_cache">Storage</string>
     <string name="settings_cache_size">Cache size</string>
     <string name="settings_clear_cache">Clear cache</string>
+    <string name="settings_clear_cache_confirm_title">Clear cached data?</string>
+    <string name="settings_clear_cache_confirm_body">Downloaded store pages and artwork will be removed and re-fetched when needed. Your settings and wishlist are kept.</string>
+    <string name="settings_danger_zone">Danger zone</string>
     <string name="settings_about">About</string>
+    <string name="settings_legal">Legal</string>
+    <string name="settings_section_accounts">Accounts</string>
+
+    <!-- User preferences: section subtitles and account linking -->
+    <string name="settings_store_link_app">In the feed · links open in the store app</string>
+    <string name="settings_store_link_browser">In the feed · links open in a browser</string>
+    <string name="settings_store_in_feed">In the feed</string>
+    <string name="settings_deal_limit_value">%1$d per store</string>
+    <string name="settings_autoplay_trailers">Autoplay trailers</string>
+    <string name="settings_autoplay_trailers_note">Start playing when a trailer opens</string>
+    <string name="settings_prefer_store_apps">Open store apps first</string>
+    <string name="settings_prefer_store_apps_note">Use the Steam or Epic app when it is installed</string>
+    <string name="settings_accounts_note">No store offers an API for claiming a game, so the app cannot do it for you. Linking your username only makes the confirmation messages name your account. It is stored on this device and never sent anywhere.</string>
+    <string name="settings_account_linked">Linked as %1$s</string>
+    <string name="settings_account_not_linked">Not linked</string>
+    <string name="settings_account_link">Link</string>
+    <string name="settings_account_change">Change</string>
+    <string name="settings_account_link_title">Link your %1$s account</string>
+    <string name="settings_account_link_body">This name is only used to make the confirmation messages clearer. It stays on this device.</string>
+    <string name="settings_account_link_username">Username</string>
+    <string name="settings_account_link_save">Save</string>
+    <string name="settings_account_link_unlink">Unlink</string>
 
     <string name="theme_system">Follow system</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_light">Light</string>
+    <string name="theme_amoled">AMOLED (pure black)</string>
 
     <string name="cache_cleared">Cache cleared.</string>
     <string name="cache_calculating">Calculating…</string>
+    <string name="cache_clearing">Clearing…</string>
     <!-- Background sale and free-game announcements. -->
     <string name="settings_alerts_title">Deal alerts</string>
     <string name="settings_alerts_summary">Tell me when a saved game goes on sale, and when a game becomes free to keep.</string>
@@ -140,8 +170,15 @@
     <string name="settings_alerts_outcome_off">deal alerts were off, so the check was skipped</string>
     <string name="settings_alerts_outcome_failed">the check failed and will be retried</string>
     <string name="settings_alerts_next_check">Next check around %1$s.</string>
-    <string name="settings_alerts_battery_warning">Android\'s battery optimisation can delay background checks. If alerts arrive late or not at all, allow unrestricted battery use for Discount Hunter.</string>
-    <string name="settings_alerts_battery_settings">Battery settings</string>
+    <string name="settings_alerts_battery_warning">Alerts will be late or missing until battery optimization is turned off for Discount Hunter. Tap the button, select Discount Hunter, choose "Don\'t optimize" / "Unrestricted", and on some phones also allow Auto-start.</string>
+    <string name="settings_alerts_battery_settings">Turn off battery optimization</string>
+    <string name="settings_alerts_battery_title">Battery optimization</string>
+    <string name="settings_alerts_battery_ok">Battery optimization is off for Discount Hunter — background checks can run while the app is closed.</string>
+    <string name="settings_alerts_group_permissions">Permissions</string>
+    <string name="settings_alerts_group_status">Status</string>
+    <string name="settings_alerts_group_device">Device settings</string>
+    <string name="settings_alerts_exact_alarm_warning">Alerts can be hours late until you allow exact alarms for Discount Hunter.</string>
+    <string name="settings_alerts_exact_alarm_button">Allow exact alarms</string>
     <string name="alert_permission_title">Get notified about deals</string>
     <string name="alert_permission_rationale">Discount Hunter can tell you when a saved game goes on sale, and when a game becomes free to keep — even while the app is closed. Android needs your permission to show those notifications.</string>
     <string name="alert_permission_allow">Allow notifications</string>
@@ -158,7 +195,17 @@
     <!-- The updater and the about dialog. -->
     <string name="settings_updates">Updates</string>
     <string name="settings_updates_summary">Check the official releases for a newer version.</string>
+    <string name="settings_update_auto_check">Check on launch</string>
+    <string name="settings_update_auto_check_note">Looks for a newer version when the app starts. Nothing is downloaded without your say-so.</string>
+    <string name="update_popup_title">Update available</string>
+    <string name="update_release_notes">View release notes</string>
+    <string name="update_no_release_notes">No release notes available yet.</string>
+    <string name="update_popup_message">Version %1$s is available. You have %2$s.</string>
+    <string name="update_install_now">Install now</string>
+    <string name="update_popup_dismiss_forever">Cancel and don\'t show again</string>
     <string name="settings_about_summary">Version, release notes and where to get the app.</string>
+    <string name="about_app_version">Discount Hunter %1$s</string>
+    <string name="about_summary">Live data from the Steam Store API, the GOG catalogue and Epic\'s free-games feed. No account, no tracking, no keys.</string>
     <string name="about_title">About Discount Hunter</string>
     <string name="about_name">Discount Hunter</string>
     <string name="about_installed">Installed</string>
@@ -186,4 +233,87 @@
     <string name="update_install_awaiting">Confirm the installation in the next screen.</string>
     <string name="update_install_done">The update was installed.</string>
     <string name="update_install_error">The installation failed.</string>
+
+    <!-- Settings: appearance, font and accent colour -->
+    <string name="settings_font">Font</string>
+    <string name="font_inter">Inter</string>
+    <string name="font_manrope">Manrope</string>
+    <string name="font_outfit">Outfit</string>
+    <string name="font_plus_jakarta_sans">Plus Jakarta Sans</string>
+    <string name="font_dm_sans">DM Sans</string>
+    <string name="font_poppins">Poppins</string>
+    <string name="font_montserrat">Montserrat</string>
+    <string name="font_nunito_sans">Nunito Sans</string>
+    <string name="font_work_sans">Work Sans</string>
+    <string name="font_lato">Lato</string>
+    <string name="font_roboto">Roboto</string>
+    <string name="font_roboto_slab">Roboto Slab</string>
+    <string name="font_merriweather">Merriweather</string>
+    <string name="font_jetbrains_mono">JetBrains Mono</string>
+    <string name="font_ibm_plex_mono">IBM Plex Mono</string>
+
+    <!-- Font licences, shown from About. The file names match assets/fonts/licenses exactly. -->
+    <string name="font_licences">Font licences</string>
+    <string name="font_licences_body">The bundled typefaces keep their own licences. The full text of each is shipped with the app and listed below.</string>
+    <string name="font_licences_view">View font licences</string>
+    <string name="font_licence_entry">%1$s — %2$s</string>
+    <string name="font_licence_roboto_license">Roboto (LICENSE)</string>
+    <string name="font_licence_roboto_notice">Roboto (NOTICE)</string>
+    <string name="font_licence_roboto_slab_license">Roboto Slab (LICENSE)</string>
+    <string name="font_licence_roboto_slab_notice">Roboto Slab (NOTICE)</string>
+
+    <string name="settings_accent">Accent colour</string>
+    <string name="accent_default">Default green</string>
+    <string name="accent_ocean">Ocean</string>
+    <string name="accent_violet">Violet</string>
+    <string name="accent_amber">Amber</string>
+    <string name="accent_rose">Rose</string>
+    <string name="accent_custom">Custom…</string>
+    <string name="accent_reset">Reset to default</string>
+    <string name="accent_apply">Apply</string>
+    <string name="accent_invalid">Enter a valid hex colour, for example #34D399</string>
+    <string name="accent_hue">Hue %1$d°</string>
+    <string name="accent_saturation">Saturation %1$d%%</string>
+    <string name="accent_value">Value %1$d%%</string>
+    <string name="accent_hex">Hex</string>
+
+    <!-- Settings: section headers and summaries -->
+    <string name="settings_user_preferences">User preferences</string>
+    <string name="settings_data">Data</string>
+    <string name="settings_support">Support</string>
+    <string name="settings_appearance_summary">Theme, font and accent colour</string>
+    <string name="settings_user_preferences_summary">Stores, deal feed and alerts</string>
+    <string name="settings_data_summary">Cache and stored app data</string>
+    <string name="settings_diagnostics_summary">Export logs to share in a bug report</string>
+    <string name="settings_about_summary_existing">Version, release notes and where to get the app.</string>
+    <string name="settings_support_summary">Ways to support the project</string>
+
+    <!-- Support -->
+    <string name="support_subscribe_title">Subscribe — it helps a lot</string>
+    <string name="support_subscribe_body">Subscribing is the biggest help: it supports ongoing development and keeps new deals and features coming.</string>
+    <string name="support_youtube_juggybob">JuggyBob on YouTube</string>
+    <string name="support_youtube_juggybob_subtitle">Watch @juggybob on YouTube</string>
+    <string name="support_youtube_juggycode">JuggyCode on YouTube</string>
+    <string name="support_youtube_juggycode_subtitle">Watch @JuggyCode on YouTube</string>
+    <string name="support_star_title">Star on GitHub</string>
+    <string name="support_star_body">A GitHub star helps a lot.</string>
+    <string name="support_star_button">Star on GitHub</string>
+    <string name="support_star_subtitle">Open the project on GitHub</string>
+
+    <!-- Deal and wishlist labels -->
+    <string name="not_on_sale">Not on sale</string>
+    <string name="claim_free">Claim free</string>
+    <string name="added_today">Added today</string>
+    <string name="added_yesterday">Added yesterday</string>
+    <string name="added_days_ago">Added %1$d days ago</string>
+    <string name="added_months_ago">Added %1$d months ago</string>
+    <string name="price_unavailable">Price unavailable</string>
+    <string name="best_price_unavailable">Best: Price unavailable</string>
+
+    <!-- One-off snackbar confirmations, formatted with the store and/or game name. -->
+    <string name="snackbar_opened_in">Opened in %1$s.</string>
+    <string name="snackbar_opened_free_signed_in">Opened %1$s in %2$s — tap Get there to claim it (signed in as %3$s).</string>
+    <string name="snackbar_opened_free">Opened %1$s in %2$s. Tap Get there to claim it for free.</string>
+    <string name="snackbar_opened_deal">Opened %1$s in %2$s.</string>
+    <string name="snackbar_opened_offer">Opened %1$s.</string>
 </resources>

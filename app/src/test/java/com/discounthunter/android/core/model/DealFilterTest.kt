@@ -25,6 +25,7 @@ class DealFilterTest {
         sale: Double = 10.0,
         normal: Double = 20.0,
         savings: Double = 50.0,
+        currency: String = "",
     ) = Deal(
         id = id,
         title = title,
@@ -36,6 +37,7 @@ class DealFilterTest {
         // Most storefront deals publish a native id; the tests that care about identity set it.
         identity = GameIdentity(store, id.substringAfter('_')),
         storeUrl = "https://example.invalid/$id",
+        currencyCode = currency,
     )
 
     /** Deal ids the test considers saved. */
@@ -101,10 +103,13 @@ class DealFilterTest {
     }
 
     @Test
-    fun `isFree covers both a zero price and a full discount`() {
+    fun `isFree requires a near-zero actual price, not a full discount badge`() {
         assertTrue(deal("a", "A", sale = 0.0, savings = 0.0).isFree)
-        assertTrue(deal("b", "B", sale = 5.0, savings = 100.0).isFree)
+        // A "100%" badge on a row that still quotes $5.00 is a bad badge, not a free game. Treating
+        // it as free used to hide the price row entirely.
+        assertFalse(deal("b", "B", sale = 5.0, savings = 100.0).isFree)
         assertFalse(deal("c", "C", sale = 5.0, savings = 50.0).isFree)
+        assertTrue(deal("d", "D", sale = 0.0005, savings = 100.0).isFree)
     }
 
     // ---------------------------------------------------------------- text filter
@@ -120,6 +125,21 @@ class DealFilterTest {
         assertEquals(listOf("a", "c"), filter(deals, query = "elden").map { it.id })
         assertEquals(listOf("a", "c"), filter(deals, query = "  RING  ").map { it.id })
         assertTrue(filter(deals, query = "nothing").isEmpty())
+    }
+
+    @Test
+    fun `title queries are lowercased independently of the device locale`() {
+        // Turkish lowercases "I" to a dotless "ı". Without Locale.ROOT the query stopped matching.
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            assertEquals(
+                listOf("a"),
+                filter(listOf(deal("a", "INDIA")), query = "india").map { it.id },
+            )
+        } finally {
+            Locale.setDefault(original)
+        }
     }
 
     @Test
@@ -168,6 +188,41 @@ class DealFilterTest {
             listOf("free", "cheap", "pricey"),
             filter(deals, sort = SortOrder.LOWEST_PRICE).map { it.id },
         )
+    }
+
+    @Test
+    fun `unknown prices rank last under every sort order`() {
+        // NaN is how parsers mark "the store published no price". A high savings percentage must
+        // not promote such a row: we cannot know that it is a good deal at all.
+        val deals = listOf(
+            deal("known", "Known", sale = 9.99, savings = 10.0),
+            deal("unknown", "Unknown", sale = Double.NaN, savings = 99.0),
+        )
+
+        SortOrder.entries.forEach { order ->
+            assertEquals("last under $order", "known", filter(deals, sort = order).first().id)
+        }
+        assertTrue(deals.first { it.id == "unknown" }.hasKnownPrice.not())
+    }
+
+    @Test
+    fun `mixed currency rows keep a stable order independently of their raw numbers`() {
+        // 4.99 GBP is not "cheaper" than 9.99 USD, so the raw amount must not be the deciding key.
+        // Whichever currency grouping the implementation uses, the order must not change when the
+        // input is reversed or the numbers are swapped between the two codes.
+        val usd = deal("usd", "A Dollar Game", store = StoreId.GOG, sale = 4.99, currency = "USD")
+        val gbp = deal("gbp", "A Pound Game", sale = 9.99, currency = "GBP")
+
+        val first = filter(listOf(gbp, usd), sort = SortOrder.LOWEST_PRICE).map { it.id }
+        val reversed = filter(listOf(usd, gbp), sort = SortOrder.LOWEST_PRICE).map { it.id }
+        val swappedNumbers = filter(
+            listOf(gbp.copy(salePrice = 4.99), usd.copy(salePrice = 9.99)),
+            sort = SortOrder.LOWEST_PRICE,
+        ).map { it.id }
+
+        assertEquals(first, reversed)
+        assertEquals(first, swappedNumbers)
+        assertEquals(setOf("gbp", "usd"), first.toSet())
     }
 
     @Test
@@ -221,7 +276,8 @@ class DealFilterTest {
 
         val first = filter(deals).map { it.id }
         val second = filter(deals.reversed()).map { it.id }
-        val third = filter(deals.shuffled()).map { it.id }
+        // A fixed rotation: `shuffled()` can keep the original order and prove nothing.
+        val third = filter(listOf(deals[1], deals[2], deals[0])).map { it.id }
 
         assertEquals(first, second)
         assertEquals(first, third)

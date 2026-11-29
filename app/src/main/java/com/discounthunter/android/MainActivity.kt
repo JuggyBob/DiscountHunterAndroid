@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -36,8 +37,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -51,11 +55,15 @@ import androidx.compose.animation.slideInVertically
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import com.discounthunter.android.core.model.Deal
 import com.discounthunter.android.core.model.GameIdentity
 import com.discounthunter.android.core.model.GameReference
@@ -78,6 +86,14 @@ import com.discounthunter.android.ui.search.SearchViewModel
 import com.discounthunter.android.ui.settings.SettingsScreen
 import com.discounthunter.android.ui.settings.SettingsViewModel
 import com.discounthunter.android.ui.settings.NotificationPermissionPrompt
+import com.discounthunter.android.ui.settings.AppearanceSettingsScreen
+import com.discounthunter.android.ui.settings.UserPreferencesSettingsScreen
+import com.discounthunter.android.ui.settings.DataSettingsScreen
+import com.discounthunter.android.ui.settings.DiagnosticsSettingsScreen
+import com.discounthunter.android.ui.settings.AboutSettingsScreen
+import com.discounthunter.android.ui.settings.SupportSettingsScreen
+import com.discounthunter.android.ui.settings.UpdateAvailableDialog
+import com.discounthunter.android.ui.theme.AppFont
 import com.discounthunter.android.ui.theme.DiscountHunterTheme
 import com.discounthunter.android.ui.theme.Motion
 import com.discounthunter.android.ui.wishlist.WishlistScreen
@@ -87,6 +103,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.produceState
 import com.discounthunter.android.ui.intro.IntroScreen
+import com.discounthunter.android.update.UpdatePromptPolicy
+import com.discounthunter.android.update.UpdateState
 
 /**
  * The single activity.
@@ -109,6 +127,10 @@ class MainActivity : ComponentActivity() {
     private val pendingDeepLink = MutableStateFlow<GameReference?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Paint the window black on the very first frame of an AMOLED session. This has to happen
+        // before edge-to-edge and super.onCreate(), otherwise the first frame uses the manifest's
+        // light/blue-grey window and flashes before Compose can resolve the persisted theme.
+        applyLaunchTheme()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
@@ -121,7 +143,11 @@ class MainActivity : ComponentActivity() {
             val settings by container.settings.settings
                 .collectAsStateWithLifecycle(initialValue = null)
 
-            DiscountHunterTheme(themeMode = settings?.themeMode ?: ThemeMode.SYSTEM) {
+            DiscountHunterTheme(
+                themeMode = settings?.themeMode ?: ThemeMode.SYSTEM,
+                accentColorHex = settings?.accentColorHex,
+                font = AppFont.fromId(settings?.fontId),
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
@@ -135,6 +161,35 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Applies the black launch window theme when the persisted theme is AMOLED.
+     *
+     * DataStore is asynchronous, so this is a deliberately *bounded* synchronous read on the main
+     * thread: [withTimeout] caps it at [LAUNCH_THEME_TIMEOUT_MS], and every failure falls back to
+     * the manifest theme. The Compose theme still takes over on the first composed frame, so a
+     * slow or corrupt preferences file only costs a brief default-coloured window — never a hang.
+     */
+    private fun applyLaunchTheme() {
+        val settings = (application as? DiscountHunterApplication)?.container?.settings ?: return
+        val mode = runCatching {
+            runBlocking {
+                withTimeout(LAUNCH_THEME_TIMEOUT_MS) {
+                    settings.settings.first().themeMode
+                }
+            }
+        }.getOrNull()
+        if (mode == ThemeMode.AMOLED) {
+            setTheme(R.style.Theme_DiscountHunter_Amoled)
+        } else {
+            // SYSTEM, DARK and LIGHT (and any failed read) use the normal launch theme.
+            setTheme(R.style.Theme_DiscountHunter)
+        }
+    }
+
+    private companion object {
+        const val LAUNCH_THEME_TIMEOUT_MS = 100L
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -239,20 +294,22 @@ private fun MainShell(
 ) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
+    // The one-off confirmation strings are formatted in plain (non-composable) callbacks, so they
+    // are resolved through the Activity's resources rather than stringResource(), which is only
+    // callable from composable scope. The text is fully localised and stays out of the Kotlin code.
+    val context = LocalContext.current
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = currentRoute in Destinations.topLevel
+    // Settings is a nested graph. While the user is inside a section the current route is the
+    // child's, but its hierarchy still contains the "settings" parent — so the bar stays visible.
+    // The detail screen is not a child of any tab, so it keeps the full height.
+    val showBottomBar = backStackEntry?.destination?.hierarchy
+        ?.any { it.route in Destinations.topLevel } == true
 
     val dealsViewModel: DealsViewModel = viewModel(factory = ViewModelFactories.deals)
     val searchViewModel: SearchViewModel = viewModel(factory = ViewModelFactories.search)
     val wishlistViewModel: WishlistViewModel = viewModel(factory = ViewModelFactories.wishlist)
     val settingsViewModel: SettingsViewModel = viewModel(factory = ViewModelFactories.settings)
     val dealsState by dealsViewModel.uiState.collectAsStateWithLifecycle()
-
-    // Feed the wishlist the live deals so its "on sale" flags stay in step with the front page.
-    LaunchedEffect(dealsState.deals) {
-        wishlistViewModel.updateLiveDeals(dealsState.deals)
-    }
 
     // Deep link support: a store URL, or discounthunter://steam/1245620.
     //
@@ -263,21 +320,29 @@ private fun MainShell(
 
     LaunchedEffect(deepLinkReference) {
         val reference = deepLinkReference ?: return@LaunchedEffect
-        navController.navigate(Destinations.detailRoute(reference.identity, reference.title))
+        val route = Destinations.detailRoute(reference.identity, reference.title)
+        navController.navigate(route) {
+            // A second link to the game already open must update that page, not push a
+            // duplicate detail entry (and a second copy of its ViewModel) on top of it.
+            launchSingleTop = true
+        }
         onDeepLinkHandled()
     }
 
     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
+    val updateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
 
     fun openGame(reference: GameReference) {
-        navController.navigate(
-            Destinations.detailRoute(
-                identity = reference.identity,
-                title = reference.title,
-                thumbUrl = reference.thumbUrl,
-                originUrl = reference.originUrl,
-            ),
+        val route = Destinations.detailRoute(
+            identity = reference.identity,
+            title = reference.title,
+            thumbUrl = reference.thumbUrl,
+            originUrl = reference.originUrl,
         )
+        navController.navigate(route) {
+            // Tapping the same game again should not stack identical detail pages.
+            launchSingleTop = true
+        }
     }
 
     // Snackbars are the right home for one-off confirmations such as "opened in Steam".
@@ -291,7 +356,9 @@ private fun MainShell(
 
     fun openUrl(url: String, store: StoreId?) {
         when (val result = storeLinks.openUrl(url, store, settingsState.settings.preferStoreApps)) {
-            is LinkResult.OpenedIn -> report("Opened in ${result.storeName}.")
+            is LinkResult.OpenedIn -> report(
+                context.getString(R.string.snackbar_opened_in, result.storeName),
+            )
             is LinkResult.Failed -> report(result.message)
         }
     }
@@ -306,13 +373,23 @@ private fun MainShell(
         val account = settingsState.settings.accountFor(deal.store)
         when {
             deal.isFree && opened.viaStoreApp && account != null -> report(
-                "Opened ${deal.title} in ${deal.store.shortName} — tap Get there to claim it " +
-                    "(signed in as $account).",
+                context.getString(
+                    R.string.snackbar_opened_free_signed_in,
+                    deal.title,
+                    deal.store.shortName,
+                    account,
+                ),
             )
             deal.isFree && opened.viaStoreApp -> report(
-                "Opened ${deal.title} in ${deal.store.shortName}. Tap Get there to claim it for free.",
+                context.getString(
+                    R.string.snackbar_opened_free,
+                    deal.title,
+                    deal.store.shortName,
+                ),
             )
-            else -> report("Opened ${deal.title} in ${opened.storeName}.")
+            else -> report(
+                context.getString(R.string.snackbar_opened_deal, deal.title, opened.storeName),
+            )
         }
     }
 
@@ -333,7 +410,11 @@ private fun MainShell(
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                     TOP_LEVEL.forEach { entry ->
                         val selected = backStackEntry?.destination?.hierarchy
-                            ?.any { it.route == entry.route } == true
+                            ?.any { dest ->
+                                dest.route == entry.route ||
+                                    (entry.route == Destinations.SETTINGS &&
+                                        dest.route in Destinations.settingsRoutes)
+                            } == true
                         NavigationBarItem(
                             selected = selected,
                             onClick = {
@@ -408,10 +489,6 @@ private fun MainShell(
                         viewModel = searchViewModel,
                         wishlistRepository = container.wishlist,
                         onOpenGame = ::openGame,
-                        onGetBestOffer = { result: SearchResult ->
-                            val reference = result.reference
-                            if (reference != null) openGame(reference)
-                        },
                     )
                 }
 
@@ -423,8 +500,71 @@ private fun MainShell(
                     )
                 }
 
-                composable(Destinations.SETTINGS) {
-                    SettingsScreen(viewModel = settingsViewModel)
+                // Settings is a nested graph so the bottom tab stays selected (and the bar stays
+                // visible) while the user moves between the six sections. The landing page is the
+                // start destination; each section gets the same hoisted ViewModel and a back arrow.
+                navigation(
+                    route = Destinations.SETTINGS,
+                    startDestination = Destinations.SETTINGS_HOME,
+                ) {
+                    composable(Destinations.SETTINGS_HOME) {
+                        // Back from the graph's own start destination must leave the graph, not
+                        // pop it into an empty back stack — that left a blank screen on devices
+                        // where Settings was the only entry. navigateUp() goes to the tab that
+                        // opened the graph; if there is none, land on Deals explicitly.
+                        BackHandler {
+                            if (!navController.navigateUp()) {
+                                navController.navigate(Destinations.DEALS) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        inclusive = true
+                                    }
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                        SettingsScreen(
+                            viewModel = settingsViewModel,
+                            onNavigate = { route -> navController.navigate(route) },
+                        )
+                    }
+                    composable(Destinations.SETTINGS_APPEARANCE) {
+                        AppearanceSettingsScreen(
+                            viewModel = settingsViewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(Destinations.SETTINGS_PREFERENCES) {
+                        UserPreferencesSettingsScreen(
+                            viewModel = settingsViewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(Destinations.SETTINGS_DATA) {
+                        DataSettingsScreen(
+                            viewModel = settingsViewModel,
+                            onBack = { navController.popBackStack() },
+                            onMessage = ::report,
+                        )
+                    }
+                    composable(Destinations.SETTINGS_DIAGNOSTICS) {
+                        DiagnosticsSettingsScreen(
+                            viewModel = settingsViewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(Destinations.SETTINGS_ABOUT) {
+                        AboutSettingsScreen(
+                            viewModel = settingsViewModel,
+                            onBack = { navController.popBackStack() },
+                            onMessage = ::report,
+                        )
+                    }
+                    composable(Destinations.SETTINGS_SUPPORT) {
+                        SupportSettingsScreen(
+                            viewModel = settingsViewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
                 }
 
                 composable(
@@ -473,7 +613,12 @@ private fun MainShell(
                         onGetOffer = { offer: StoreOffer ->
                             when (val result = storeLinks.openOffer(offer, settingsState.settings.preferStoreApps)) {
                                 is LinkResult.Failed -> report(result.message)
-                                is LinkResult.OpenedIn -> report("Opened ${offer.store.displayName}.")
+                                is LinkResult.OpenedIn -> report(
+                                    context.getString(
+                                        R.string.snackbar_opened_offer,
+                                        offer.store.displayName,
+                                    ),
+                                )
                             }
                         },
                         onOpenUrl = ::openUrl,
@@ -483,9 +628,63 @@ private fun MainShell(
         }
     }
 
+    // An available update is surfaced once per release tag in this session, and only if the user
+    // opted into launch-time checks and has not dismissed this particular tag. The dialog never
+    // downloads on its own: "Install now" is the explicit opt-in.
+    // Both tags survive rotation: otherwise turning the device after cancelling the dialog makes
+    // the same release prompt appear again (and a second cancellation is recorded for the next run).
+    var promptedTag by rememberSaveable { mutableStateOf<String?>(null) }
+    var shownTag by rememberSaveable { mutableStateOf<String?>(null) }
+    val availableForPrompt = updateState as? UpdateState.Available
+    val candidateTag = availableForPrompt?.release?.tagName
+    LaunchedEffect(
+        candidateTag,
+        settingsState.settings.autoCheckUpdates,
+        settingsState.settings.dismissedUpdateVersion,
+    ) {
+        if (candidateTag != null &&
+            availableForPrompt != null &&
+            // The gate is the user's launch-time opt-in; the pure policy also rejects blank tags
+            // and a tag the user dismissed.
+            UpdatePromptPolicy.shouldPrompt(
+                autoCheck = settingsState.settings.autoCheckUpdates,
+                state = availableForPrompt,
+                dismissedTag = settingsState.settings.dismissedUpdateVersion,
+                tag = candidateTag,
+            ) &&
+            shownTag != candidateTag
+        ) {
+            shownTag = candidateTag
+            promptedTag = candidateTag
+        }
+    }
+    if (promptedTag != null &&
+        availableForPrompt != null &&
+        availableForPrompt.release.tagName == promptedTag
+    ) {
+        UpdateAvailableDialog(
+            release = availableForPrompt.release,
+            installedVersion = availableForPrompt.installed.toString(),
+            onInstallNow = {
+                settingsViewModel.downloadUpdate()
+                promptedTag = null
+            },
+            onCancel = { promptedTag = null },
+            onDismissForever = {
+                settingsViewModel.setDismissedUpdateVersion(promptedTag)
+                promptedTag = null
+            },
+        )
+    }
+
     // Asked once, after the tour, when the main app is actually on screen. On Android 13 and above
     // the deal-alerts feature cannot post anything without it, and the feature is on by default.
-    NotificationPermissionPrompt(container)
+    // Keyed to the same ViewModel the Settings sections use, so a check triggered by a permission
+    // grant also shows up in the alert status line there.
+    NotificationPermissionPrompt(
+        container = container,
+        onCheckNow = settingsViewModel::checkAlertsNow,
+    )
 }
 
 /** Reconstructs the reference from the route arguments. */

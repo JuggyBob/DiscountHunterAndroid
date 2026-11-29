@@ -38,6 +38,11 @@ class SteamService(
         const val MAX_SEARCH_HITS = 20
         const val MAX_API_SCREENSHOTS = 12
         const val MAX_API_TRAILERS = 8
+
+        /** One page of the discounted listing. A limit above this means "fetch every page". */
+        const val SPECIALS_PAGE_SIZE = 100
+        /** Hard bound, so a broken store response cannot make the refresh run forever. */
+        const val MAX_SPECIALS_PAGES = 20
     }
 
     // ------------------------------------------------------------------ deals
@@ -46,10 +51,23 @@ class SteamService(
      * Combines Steam's featured categories with its discounted search listing, skipping app ids
      * already present. Both sources are useful: featured categories are curated and include the
      * daily deal, while the listing adds breadth.
+     *
+     * [currencyCode] is the code Steam quotes for [country], supplied by the caller when a payload
+     * omits its own. It is a label only: no price is ever converted or relabelled with another code.
      */
-    suspend fun fetchDeals(limit: Int, country: String): Outcome<List<Deal>> {
-        val featured = fetchFeatured(country)
-        val specials = fetchSpecials(limit, country)
+    suspend fun fetchDeals(
+        limit: Int,
+        country: String,
+        currencyCode: String = "",
+    ): Outcome<List<Deal>> {
+        val featured = fetchFeatured(country, currencyCode)
+        // A limit above the page size is the repository's "no cap" request: walk the listing rather
+        // than showing only the first page. Featured categories are still merged on top.
+        val specials = if (limit > SPECIALS_PAGE_SIZE) {
+            fetchAllSpecials(country, currencyCode)
+        } else {
+            fetchSpecials(limit, country, currencyCode)
+        }
 
         val merged = LinkedHashMap<Int, Deal>()
         featured.valueOrNull()?.forEach { deal ->
@@ -70,7 +88,7 @@ class SteamService(
         }
     }
 
-    private suspend fun fetchFeatured(country: String): Outcome<List<Deal>> {
+    private suspend fun fetchFeatured(country: String, currencyCode: String): Outcome<List<Deal>> {
         val key = CacheKeys.steamFeatured(country)
         val root = fetchCachedJson("$BASE/api/featuredcategories/?cc=$country&l=en", key, PayloadCache.Ttl.SHORT_MILLIS)
             ?: return Outcome.Failure(Outcome.Reason.NETWORK, "Steam did not answer.")
@@ -78,29 +96,34 @@ class SteamService(
         val deals = mutableListOf<Deal>()
         // Curated specials, then the daily deal pinned to the very top, then discounted top
         // sellers for variety.
-        deals += parseSpecials(Json.obj(root, "specials"))
+        deals += parseSpecials(Json.obj(root, "specials"), currencyCode)
 
         val daily = Json.obj(root, "6")
         if (Json.str(daily, "id") == "cat_dailydeal") {
-            deals.addAll(0, parseSpecials(Json.obj(daily, "specials")))
+            deals.addAll(0, parseSpecials(Json.obj(daily, "specials"), currencyCode))
         }
 
         for (item in Json.items(Json.obj(root, "top_sellers"), "items")) {
-            if (Json.bool(item, "discounted")) parseFeaturedItem(item)?.let { deals += it }
+            if (Json.bool(item, "discounted")) {
+                parseFeaturedItem(item, currencyCode)?.let { deals += it }
+            }
         }
 
         return Outcome.Success(deals.distinctBy { it.id })
     }
 
-    private fun parseSpecials(specials: JsonObject?): List<Deal> =
-        Json.items(specials, "items").mapNotNull { parseFeaturedItem(it) }
+    private fun parseSpecials(specials: JsonObject?, currencyCode: String): List<Deal> =
+        Json.items(specials, "items").mapNotNull { parseFeaturedItem(it, currencyCode) }
 
-    private fun parseFeaturedItem(item: JsonElement): Deal? {
+    private fun parseFeaturedItem(item: JsonElement, currencyCode: String): Deal? {
         val appId = Json.int(item, "id")
         val identity = GameIdentity.steam(appId) ?: return null
 
-        val final = Json.dbl(item, "final_price") / 100.0
-        val original = Json.dbl(item, "original_price") / 100.0
+        // A missing price is unknown, not free. NaN keeps the row's amount honest and the ranking
+        // pushes it below every real price: dropping the row would hide a game Steam still listed.
+        // Featured rows carry no currency of their own, so the caller's region-quoted label is used.
+        val final = Json.dbl(item, "final_price", Double.NaN) / 100.0
+        val original = Json.dbl(item, "original_price", Double.NaN) / 100.0
         val thumb = Json.str(item, "header_image").ifBlank { Json.str(item, "large_capsule_image") }
 
         return Deal(
@@ -108,16 +131,21 @@ class SteamService(
             title = Json.str(item, "name", "App $appId"),
             thumbUrl = thumb,
             salePrice = final,
-            normalPrice = if (original > 0) original else final,
+            normalPrice = if (original.isFinite() && original > 0) original else final,
             savingsPercent = Json.dbl(item, "discount_percent"),
             store = StoreId.STEAM,
             identity = identity,
             storeUrl = SteamPageParser.storeUrl(identity),
+            currencyCode = currencyCode,
         )
     }
 
     /** Steam's own discounted search listing: official HTML wrapped inside a JSON response. */
-    private suspend fun fetchSpecials(limit: Int, country: String): Outcome<List<Deal>> {
+    private suspend fun fetchSpecials(
+        limit: Int,
+        country: String,
+        currencyCode: String,
+    ): Outcome<List<Deal>> {
         val count = limit.coerceIn(10, 100)
         val url = "$BASE/search/results/?query&start=0&count=$count&dynamic_data&sort_by=Price_ASC" +
             "&snr=1_7_7_230_7&filter=topsellers&specials=1&infinite=1&cc=$country&l=en"
@@ -126,8 +154,47 @@ class SteamService(
             is Outcome.Failure -> response
             is Outcome.Success -> {
                 val html = Json.str(response.value, "results_html")
-                Outcome.Success(withContext(io) { parseSpecialsHtml(html) })
+                Outcome.Success(withContext(io) { parseSpecialsHtml(html, currencyCode) })
             }
+        }
+    }
+
+    /**
+     * Walks Steam's discounted listing page by page, keying by app id so an overlapping page can
+     * never duplicate a row. A short page means there is nothing more to fetch; a failing page is
+     * reported only if no earlier page produced anything, so one bad page does not discard a good
+     * feed. `start` is the row offset and `count` the page size — `0, 100, 200, …` with 100 rows.
+     */
+    private suspend fun fetchAllSpecials(country: String, currencyCode: String): Outcome<List<Deal>> {
+        val merged = LinkedHashMap<Int, Deal>()
+        var sawFailure = false
+        for (page in 0 until MAX_SPECIALS_PAGES) {
+            val start = page * SPECIALS_PAGE_SIZE
+            val url = "$BASE/search/results/?query&start=$start&count=$SPECIALS_PAGE_SIZE" +
+                "&dynamic_data&sort_by=Price_ASC&snr=1_7_7_230_7&filter=topsellers" +
+                "&specials=1&infinite=1&cc=$country&l=en"
+            when (val response = http.getJson(url)) {
+                is Outcome.Failure -> {
+                    sawFailure = true
+                    break
+                }
+                is Outcome.Success -> {
+                    val html = Json.str(response.value, "results_html")
+                    val deals = withContext(io) { parseSpecialsHtml(html, currencyCode) }
+                    deals.forEach { deal ->
+                        val appId = deal.identity?.id?.toIntOrNull() ?: return@forEach
+                        merged.putIfAbsent(appId, deal)
+                    }
+                    // The page is full when Steam sent a full page of rows, not when all of them
+                    // happened to parse. Price-less or malformed rows still occupy a slot.
+                    if (rawSpecialsRowCount(html) < SPECIALS_PAGE_SIZE) break
+                }
+            }
+        }
+        return when {
+            merged.isNotEmpty() -> Outcome.Success(merged.values.toList())
+            sawFailure -> Outcome.Failure(Outcome.Reason.NETWORK, "Steam specials did not answer.")
+            else -> Outcome.Success(emptyList())
         }
     }
 
@@ -144,10 +211,31 @@ class SteamService(
     private val SEARCH_IMAGE = Regex("""<img[^>]+src=["']([^"']+)["']""", RegexOption.DOT_MATCHES_ALL)
 
     /**
+     * Number of listing rows Steam actually sent, whether or not they parse into deals.
+     *
+     * Pagination must use this, not [parseSpecialsHtml].size: a full page of games whose prices were
+     * omitted or malformed is still a full page, and breaking there would silently drop the rest of
+     * the catalogue.
+     */
+    fun rawSpecialsRowCount(html: String): Int =
+        if (html.isBlank()) 0 else SEARCH_ROW.findAll(html).count()
+
+    /** "Free" is a quoted price of zero, not an unparseable number. */
+    private fun parseFinalPrice(raw: String?): Double {
+        val text = raw?.trim().orEmpty()
+        if (text.equals("Free", ignoreCase = true) || text.equals("Free to Play", ignoreCase = true)) {
+            return 0.0
+        }
+        return TextTools.toDouble(text, Double.NaN)
+    }
+
+    /**
      * Parses the discounted listing. Prices come from the store's own markup and are read per row,
      * so one row with a missing price cannot shift every other row's values.
+     *
+     * [currencyCode] labels prices when the markup itself publishes no code; no amount is converted.
      */
-    fun parseSpecialsHtml(html: String): List<Deal> {
+    fun parseSpecialsHtml(html: String, currencyCode: String = ""): List<Deal> {
         if (html.isBlank()) return emptyList()
         val result = mutableListOf<Deal>()
 
@@ -160,14 +248,20 @@ class SteamService(
                 .ifBlank { "App $appId" }
             val discount = TextTools.toDouble(
                 SEARCH_DISCOUNT.find(block)?.groupValues?.get(1)?.replace("%", ""),
+                Double.NaN,
             )
-            val original = TextTools.toDouble(SEARCH_ORIGINAL.find(block)?.groupValues?.get(1))
-            val final = TextTools.toDouble(SEARCH_FINAL.find(block)?.groupValues?.get(1))
-            if (title.isBlank() || (final <= 0 && discount <= 0)) continue
+            val original = TextTools.toDouble(
+                SEARCH_ORIGINAL.find(block)?.groupValues?.get(1), Double.NaN,
+            )
+            val final = parseFinalPrice(SEARCH_FINAL.find(block)?.groupValues?.get(1))
+            // No quoted amount means no price. A discount badge alone cannot tell us what to pay.
+            // The HTML rows publish no currency of their own, so the caller's label is used as-is.
+            if (title.isBlank() || !final.isFinite()) continue
 
             val savings = when {
                 discount > 0 -> discount
-                original > 0 && final > 0 -> Math.round((1 - final / original) * 1000) / 10.0
+                original.isFinite() && final.isFinite() && original > final && final > 0 ->
+                    (Math.round((1 - final / original) * 1000) / 10.0).coerceIn(0.0, 100.0)
                 else -> 0.0
             }
 
@@ -181,6 +275,7 @@ class SteamService(
                 store = StoreId.STEAM,
                 identity = identity,
                 storeUrl = SteamPageParser.storeUrl(identity),
+                currencyCode = currencyCode,
             )
         }
         return result
@@ -188,7 +283,12 @@ class SteamService(
 
     // ------------------------------------------------------------------ search
 
-    suspend fun search(term: String, country: String): Outcome<List<SteamSearchHit>> {
+    /** [currencyCode] labels hits whose payload omitted a code; it is never used to convert. */
+    suspend fun search(
+        term: String,
+        country: String,
+        currencyCode: String = "",
+    ): Outcome<List<SteamSearchHit>> {
         val query = term.trim()
         if (query.length < 2) return Outcome.Success(emptyList())
 
@@ -203,14 +303,20 @@ class SteamService(
         for (item in Json.items(root, "items")) {
             if (hits.size >= MAX_SEARCH_HITS) break
             val identity = GameIdentity.steam(Json.int(item, "id")) ?: continue
-            val price = Json.obj(item, "price")?.let { Json.dbl(it, "final") / 100.0 }
-                ?.takeIf { it > 0 }
+            val priceObject = Json.obj(item, "price")
+            val price = priceObject
+                ?.let { Json.dbl(it, "final", Double.NaN) / 100.0 }
+                ?.takeIf { it.isFinite() && it > 0 }
+            // Steam usually publishes the code itself; a payload that omits it gets the caller's
+            // region-quoted label, never a guessed conversion or the user's chosen symbol.
+            val quotedCode = priceObject?.let { Json.str(it, "currency") }.orEmpty()
             hits += SteamSearchHit(
                 identity = identity,
                 name = Json.str(item, "name", "App ${identity.id}"),
                 tinyImage = Json.str(item, "tiny_image"),
                 capsuleImage = Json.str(item, "small_capsule_image"),
                 price = price,
+                currencyCode = quotedCode.ifBlank { currencyCode },
             )
         }
         return Outcome.Success(hits)
@@ -346,13 +452,21 @@ class SteamService(
             releaseDate = Json.str(Json.obj(data, "release_date"), "date"),
             genres = Json.stringList(data, "genres", "description"),
             categories = Json.stringList(data, "categories", "description"),
-            price = overview?.takeIf { Json.element(it, "final") != null }?.let {
-                PriceOverview(
-                    finalPrice = Json.dbl(it, "final") / 100.0,
-                    initialPrice = Json.dbl(it, "initial") / 100.0,
-                    discountPercent = Json.int(it, "discount_percent"),
-                    currency = Json.str(it, "currency", "USD"),
-                )
+            price = overview?.let { quoted ->
+                val final = Json.dbl(quoted, "final", Double.NaN) / 100.0
+                val initial = Json.dbl(quoted, "initial", Double.NaN) / 100.0
+                // A malformed price_overview must never collapse to 0.0 and read as free.
+                if (!final.isFinite() || !initial.isFinite()) {
+                    null
+                } else {
+                    PriceOverview(
+                        finalPrice = final,
+                        initialPrice = initial,
+                        discountPercent = Json.int(quoted, "discount_percent"),
+                        // No USD default: a missing code stays blank and is never relabelled.
+                        currency = Json.str(quoted, "currency"),
+                    )
+                }
             },
             isFree = Json.bool(data, "is_free"),
             requirementsMinimum = Json.str(requirements, "minimum"),

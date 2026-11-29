@@ -28,15 +28,24 @@ data class Deal(
     /**
      * The currency this deal's price is actually quoted in, e.g. `"USD"`.
      *
-     * Blank means "assume the user's chosen currency", which is right for Steam and Epic because
-     * both genuinely re-quote per region. It is **not** right for GOG: the catalogue endpoint
-     * ignores a `currency` parameter and keeps returning US dollars, so relabelling a `$0.49` GOG
-     * price as `€0.49` states a false price rather than converting it. Where the store tells us the
-     * real currency we carry it, and the UI renders that instead of the global setting.
+     * Blank means the store did not say. It is never a licence to print the user's chosen symbol
+     * over the number: [com.discounthunter.android.core.model.PriceFormat] renders a blank code as a
+     * bare amount. GOG carries the code from `finalMoney.currency`; stores that re-quote for the
+     * selected region may leave it blank.
      */
     val currencyCode: String = "",
 ) {
-    val isFree: Boolean get() = savingsPercent >= 99.5 || salePrice <= FREE_EPSILON
+    /** False for NaN/negative amounts — parsers use NaN when a store published no price. */
+    val hasKnownPrice: Boolean get() = PriceFormat.isKnownPrice(salePrice)
+
+    /**
+     * Only a known, near-zero actual amount is free.
+     *
+     * A 100% badge on a row that still quotes a non-zero price is not free — it is a store reporting
+     * a bad badge. Treating it as free hid the price row entirely, which is worse than showing the
+     * number the store actually published.
+     */
+    val isFree: Boolean get() = hasKnownPrice && salePrice <= FREE_EPSILON
 
     val isUpcoming: Boolean get() = scheduleStatus == ScheduleStatus.UPCOMING
 

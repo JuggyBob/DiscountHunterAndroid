@@ -13,8 +13,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -41,44 +41,63 @@ import kotlinx.coroutines.launch
  * dialog on first launch: the system dialog has no room to say *what* the permission is for. It is
  * shown once, and "Not now" is remembered. The Settings screen keeps a manual "Allow notifications"
  * action, so declining here is not permanent.
+ *
+ * The second permission the punctual path needs — exact alarms on Android 12+ — is deliberately not
+ * requested here. Opening system settings on app launch would steal the foreground, so the request
+ * is left to the explicit `ExactAlarmWarning` action in User preferences, where the user chooses it.
+ * This composable only refreshes the notification state on resume.
+ *
+ * @param onCheckNow triggers the single immediate deal check after a permission is granted.
+ *   Defaults to enqueueing one directly; a caller with a `SettingsViewModel` can pass
+ *   `viewModel::checkAlertsNow` so the check also appears in Settings' status line.
  */
 @Composable
-fun NotificationPermissionPrompt(container: AppContainer) {
-    val scope = rememberCoroutineScope()
+fun NotificationPermissionPrompt(
+    container: AppContainer,
+    onCheckNow: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val appContext = context.applicationContext
     val settings by container.settings.settings.collectAsStateWithLifecycle(initialValue = null)
 
-    var canPost by remember { mutableStateOf(AlertNotifier(container.appContext).canPost()) }
+    var canPost by remember { mutableStateOf(AlertNotifier(appContext).canPost()) }
 
-    // The permission can be changed in system settings while the app is in the background. Re-read
-    // it on every resume so the dialog and the Settings warning reflect reality rather than the
-    // state they happened to see when they were composed.
+    // Notification permission can be changed in system settings while the app is in the background.
+    // Re-read it on resume so the in-app dialog and the Settings warning reflect reality rather than
+    // the state they happened to see when they were composed.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                canPost = AlertNotifier(container.appContext).canPost()
+                canPost = AlertNotifier(appContext).canPost()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val launcher = rememberLauncherForActivityResult(
+    val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        canPost = AlertNotifier(container.appContext).canPost()
+        canPost = AlertNotifier(appContext).canPost()
         if (granted) {
             // The channels may not exist yet if the first check has never run.
-            AlertNotifier(container.appContext).ensureChannels()
+            AlertNotifier(appContext).ensureChannels()
             // Check soon rather than waiting for the next alarm: if a sale was detected while the
             // permission was missing, the record deliberately still holds it, and this is the
-            // moment it can finally be announced.
-            DealAlertScheduler.enqueueNow(container.appContext)
+            // moment it can finally be announced. One check only — prefer the ViewModel callback so
+            // the result also appears in Settings' status line.
+            if (onCheckNow != null) onCheckNow() else DealAlertScheduler.enqueueNow(appContext)
         }
     }
 
     val markPrompted: () -> Unit = {
-        scope.launch { container.settings.setNotificationPermissionPromptShown() }
+        // A composable scope is cancelled on rotation, which could drop the write after the user
+        // has already answered. The application scope outlives every screen, so the answer is
+        // persisted even if the dialog is torn down immediately afterwards.
+        container.applicationScope.launch {
+            container.settings.setNotificationPermissionPromptShown()
+        }
         Unit
     }
 
@@ -106,7 +125,7 @@ fun NotificationPermissionPrompt(container: AppContainer) {
                     // Recorded before the system dialog opens, so a configuration change cannot
                     // show this explanation a second time.
                     markPrompted()
-                    launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
             ) {
                 Text(stringResource(R.string.alert_permission_allow))

@@ -13,6 +13,13 @@ data class SteamSearchHit(
     val tinyImage: String,
     val capsuleImage: String,
     val price: Double?,
+    /**
+     * The code Steam quoted the price in, when it published one.
+     *
+     * The storesearch payload normally carries it; when it does not, the caller's region-quoted code
+     * is used as a label only. No amount is ever converted.
+     */
+    val currencyCode: String = "",
 )
 
 /** Raw Steam data used while assembling a detail page. */

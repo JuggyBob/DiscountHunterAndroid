@@ -2,19 +2,25 @@
 <!--
     Backup and device-transfer rules (Android 12 and above).
 
-    Settings and the wishlist travel with the user; the snapshots of past days do too, since they are
-    browsable history rather than a disposable cache. Cached payloads and artwork live in cacheDir,
-    which the platform never includes.
+    allowBackup="false" is the effective setting. linked account names and recent searches share one
+    DataStore file with settings and the wishlist, so they cannot be excluded on a per-key basis;
+    allowing the file to travel would copy that private data to the cloud and to a new device.
+
+    The exclusions below are the belt-and-braces version for anyone who re-enables backup: no user
+    data file or preference is eligible, and diagnostics exports remain in cache/exports, outside
+    every backup domain.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <include domain="file" path="datastore/" />
-        <include domain="file" path="snapshots/" />
-        <include domain="sharedpref" path="." />
+        <exclude domain="file" path="datastore/" />
+        <exclude domain="file" path="alerts/" />
+        <exclude domain="file" path="snapshots/" />
+        <exclude domain="sharedpref" path="." />
     </cloud-backup>
     <device-transfer>
-        <include domain="file" path="datastore/" />
-        <include domain="file" path="snapshots/" />
-        <include domain="sharedpref" path="." />
+        <exclude domain="file" path="datastore/" />
+        <exclude domain="file" path="alerts/" />
+        <exclude domain="file" path="snapshots/" />
+        <exclude domain="sharedpref" path="." />
     </device-transfer>
 </data-extraction-rules>

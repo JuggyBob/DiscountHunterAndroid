@@ -39,6 +39,7 @@ import com.discounthunter.android.core.model.PriceHistorySummary
 import com.discounthunter.android.core.model.PricePoint
 import com.discounthunter.android.core.model.summarizePriceHistory
 import java.time.LocalDate
+import java.util.Locale
 
 /**
  * The price-history box at the foot of the detail page.
@@ -53,12 +54,27 @@ fun PriceHistorySection(
     points: List<PricePoint>,
     sources: List<PriceHistorySource>,
     selected: PriceHistorySource?,
-    currencySymbol: String,
+    currencyCode: String,
     onSelectSource: (PriceHistorySource) -> Unit,
     onOpenSource: (PriceHistorySource) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (sources.isEmpty()) return
+
+    // A single axis cannot honestly hold several currencies: a £30 point and a $30 point are not
+    // the same height. Group by the code each store actually quoted, chart the group with the most
+    // observations (most recent on a tie), and label the axis so the unit is never in doubt. The
+    // other currencies stay reachable through the source links below.
+    val currencyGroups = points.groupBy { it.currencyCode.trim().uppercase(Locale.ROOT) }
+    val chartCurrency = currencyGroups.entries
+        .sortedWith(
+            compareByDescending<Map.Entry<String, List<PricePoint>>> { it.value.size }
+                .thenByDescending { entry -> entry.value.maxOf { it.epochDay } },
+        )
+        .firstOrNull()
+        ?.key
+        .orEmpty()
+    val chartPoints = currencyGroups[chartCurrency].orEmpty()
 
     Surface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -87,7 +103,7 @@ fun PriceHistorySection(
             // Reading `points.last()` before deciding threw `NoSuchElementException` for every game
             // with no recorded price, which is every DLC and soundtrack: they never appear in the
             // daily deal snapshots, so the list is empty and the app died on open.
-            when (val summary = summarizePriceHistory(points, LocalDate.now().toEpochDay())) {
+            when (val summary = summarizePriceHistory(chartPoints, LocalDate.now().toEpochDay())) {
                 PriceHistorySummary.Empty -> Text(
                     text = stringResource(R.string.detail_price_history_empty),
                     style = MaterialTheme.typography.bodySmall,
@@ -98,7 +114,7 @@ fun PriceHistorySection(
                 // A single observation is not a trend. Drawing it as a line over a zero-width axis
                 // produces an empty box with a dot in the corner, so it is stated in words instead.
                 is PriceHistorySummary.Single -> Text(
-                    text = "One price recorded: ${PriceFormat.price(summary.price, currencySymbol)}" +
+                    text = "One price recorded: ${labelFor(chartPoints.first(), currencyCode)}" +
                         if (summary.daysAgo <= 0L) {
                             " today"
                         } else {
@@ -109,8 +125,9 @@ fun PriceHistorySection(
                 )
 
                 PriceHistorySummary.Chart -> PriceChart(
-                    points = points,
-                    currencySymbol = currencySymbol,
+                    points = chartPoints,
+                    currencyCode = currencyCode,
+                    currencyLabel = chartCurrency,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(120.dp),
                 )
             }
@@ -175,7 +192,9 @@ private fun SourceDropdown(
 @Composable
 private fun PriceChart(
     points: List<PricePoint>,
-    currencySymbol: String,
+    currencyCode: String,
+    /** The single currency [points] were filtered to, named so the axis has a unit. */
+    currencyLabel: String,
     modifier: Modifier = Modifier,
 ) {
     val line = MaterialTheme.colorScheme.primary
@@ -183,23 +202,37 @@ private fun PriceChart(
     val grid = MaterialTheme.colorScheme.outlineVariant
     val labels = MaterialTheme.colorScheme.onSurfaceVariant
 
-    val lowest = points.minOf { it.price }
-    val highest = points.maxOf { it.price }
+    // [points] is already one currency. Each label still uses the point's own code rather than the
+    // viewer's chosen symbol, so the number and its unit can never disagree.
+    val lowestPoint = points.minBy { it.price }
+    val highestPoint = points.maxBy { it.price }
+    val lowest = lowestPoint.price
+    val highest = highestPoint.price
     // A flat series would divide by zero; give it a little room so the line sits mid-height.
     val span = (highest - lowest).takeIf { it > 0.0001 } ?: 1.0
 
     Column(modifier = modifier) {
+        if (currencyLabel.isNotBlank()) {
+            // Strings are owned by another agent: this should become
+            // R.string.detail_price_history_currency ("Prices in %1$s") on the next strings pass.
+            Text(
+                text = "Prices in $currencyLabel",
+                style = MaterialTheme.typography.labelSmall,
+                color = labels,
+                modifier = Modifier.padding(bottom = 2.dp),
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "High ${PriceFormat.price(highest, currencySymbol)}",
+                text = "High ${labelFor(highestPoint, currencyCode)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = labels,
             )
             Text(
-                text = "Low ${PriceFormat.price(lowest, currencySymbol)}",
+                text = "Low ${labelFor(lowestPoint, currencyCode)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = labels,
             )
@@ -240,3 +273,7 @@ private fun PriceChart(
         }
     }
 }
+
+/** Formats one observation in the currency that store actually quoted, never the viewer's symbol. */
+private fun labelFor(point: PricePoint, chosenCode: String): String =
+    PriceFormat.priceWith(point.price, chosenCode, point.currencyCode, null)

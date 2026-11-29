@@ -1,5 +1,7 @@
 package com.discounthunter.android.core.model
 
+import java.util.Locale
+
 /** Minimum discount a deal must have to survive the filter. */
 enum class DiscountFilter(val label: String, val minimumPercent: Double) {
     ALL("All discounts", 0.0),
@@ -33,35 +35,43 @@ object DealFilter {
         sort: SortOrder,
         isWishlisted: (Deal) -> Boolean,
     ): List<Deal> {
-        val needle = titleQuery.trim().lowercase()
+        // ROOT keeps the query identical on a Turkish phone ("I" must not become "dotless i").
+        val needle = titleQuery.trim().lowercase(Locale.ROOT)
 
         val filtered = deals.filter { deal ->
             deal.store in enabledStores &&
                 matchesDiscount(deal, discount) &&
-                (needle.isEmpty() || deal.title.lowercase().contains(needle))
+                (needle.isEmpty() || deal.title.lowercase(Locale.ROOT).contains(needle))
         }
 
         // Saved games float to the top (that is the point of saving them), then free games, then
         // the user's chosen order within each band.
+        // A NaN/negative price means "the store published no usable price". Such a row is never
+        // promoted by a high discount, and raw amounts are only compared inside one currency band.
         val banded = when (sort) {
             SortOrder.LOWEST_PRICE -> filtered.sortedWith(
                 compareBy<Deal> { if (isWishlisted(it)) 0 else 1 }
                     .thenBy { if (it.isFree) 0 else 1 }
-                    .thenBy { it.salePrice }
+                    .thenBy { if (it.hasKnownPrice) 0 else 1 }
+                    .thenBy { it.currencyCode }
+                    .thenBy { if (it.hasKnownPrice) it.salePrice else Double.MAX_VALUE }
                     .thenByDescending { it.savingsPercent }
                     .thenBy { it.id },
             )
             SortOrder.TITLE_ASCENDING -> filtered.sortedWith(
                 compareBy<Deal> { if (isWishlisted(it)) 0 else 1 }
                     .thenBy { if (it.isFree) 0 else 1 }
+                    .thenBy { if (it.hasKnownPrice) 0 else 1 }
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
                     .thenBy { it.id },
             )
             SortOrder.BIGGEST_DISCOUNT -> filtered.sortedWith(
                 compareBy<Deal> { if (isWishlisted(it)) 0 else 1 }
                     .thenBy { if (it.isFree) 0 else 1 }
+                    .thenBy { if (it.hasKnownPrice) 0 else 1 }
                     .thenByDescending { it.savingsPercent }
-                    .thenBy { it.salePrice }
+                    .thenBy { it.currencyCode }
+                    .thenBy { if (it.hasKnownPrice) it.salePrice else Double.MAX_VALUE }
                     .thenBy { it.id },
             )
         }

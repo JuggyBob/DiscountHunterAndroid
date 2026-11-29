@@ -6,15 +6,18 @@ import com.discounthunter.android.core.model.StoreId
 import com.discounthunter.android.data.cache.SnapshotStore
 import com.discounthunter.android.data.net.Outcome
 import com.discounthunter.android.data.net.valueOrNull
+import com.discounthunter.android.data.settings.DeviceRegion
 import com.discounthunter.android.data.source.EpicSource
 import com.discounthunter.android.data.source.GogSource
 import com.discounthunter.android.data.source.SteamSource
+import com.discounthunter.android.data.source.StoreFetch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.supervisorScope
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 
 /**
  * The front page's data source: one merged feed across Steam, Epic and GOG, plus the giveaway
@@ -31,9 +34,28 @@ class DealRepository(
 ) {
 
     /**
-     * Refreshes the merged feed.
+     * Refreshes the complete merged feed: every page from every requested store.
      *
-     * @param country Steam's region, taken from the user's currency choice.
+     * This is the Deals tab's feed. Unlike [refreshFeed] it is never capped by the display
+     * preference, so a discounted game at rank 45 or 55 is present in the underlying list and can
+     * be shown by a filter or by paging. Store toggles stay a *client-side* concern
+     * (`DealFilter.apply`), meaning enabling a store again needs no network round trip.
+     *
+     * The store services treat a limit above their own page size as "paginate everything"; the
+     * dedupe and partial-failure warnings are the same ones [refreshFeed] uses.
+     *
+     * @param country Steam's region, derived from the device locale (`DeviceRegion`).
+     * @param stores the stores to query; defaults to every major storefront.
+     */
+    suspend fun refreshAllDeals(
+        country: String,
+        stores: Set<StoreId> = StoreId.MAJOR.toSet(),
+    ): DealFeed = refreshFeed(country = country, limit = ALL_DEALS_LIMIT, stores = stores)
+
+    /**
+     * Refreshes the merged feed, capped at [limit] items per store.
+     *
+     * @param country Steam's region, derived from the device locale (`DeviceRegion`).
      * @param stores the stores the user has enabled; disabled stores are not queried at all.
      */
     suspend fun refreshFeed(
@@ -42,32 +64,44 @@ class DealRepository(
         stores: Set<StoreId>,
     ): DealFeed = supervisorScope {
         val warnings = mutableListOf<String>()
+        val currencyCode = currencyCodeFor(country)
 
         val epicDeferred = if (StoreId.EPIC in stores) {
-            async { epic.fetchFreeGames() }
+            // Epic is region-scoped too; the same feed must not mix countries in one cache entry.
+            async { epic.fetchFreeGames(country) }
         } else {
             null
         }
         val steamDeferred = if (StoreId.STEAM in stores) {
-            async { steam.fetchDeals(limit, country) }
+            async { steam.fetchDealsDetailed(limit, country, currencyCode) }
         } else {
             null
         }
         val gogDeferred = if (StoreId.GOG in stores) {
+            // GOG is global: no country or device currency is scoped into this call.
             async { gog.fetchDeals(limit) }
         } else {
             null
         }
 
-        val giveaways = epicDeferred?.awaitSafely(warnings, "Epic giveaways")
+        val giveaways = epicDeferred?.awaitSafely { error: Exception -> networkFailure(error) }
             .reportFailure(warnings, "Epic giveaways")
             ?.valueOrNull()
             .orEmpty()
-        val steamDeals = steamDeferred?.awaitSafely(warnings, "Steam deals")
+
+        val steamFetch = steamDeferred?.awaitSafely { error: Exception ->
+            StoreFetch<List<Deal>>(networkFailure(error))
+        }
+        // A partial failure (featured loaded, specials did not) is still a Success with rows, so
+        // reportFailure alone cannot see it. The source's note is the only honest signal that the
+        // feed is shorter than it should be.
+        warnings += steamFetch?.warnings.orEmpty()
+        val steamDeals = steamFetch?.outcome
             .reportFailure(warnings, "Steam deals")
             ?.valueOrNull()
             .orEmpty()
-        val gogDeals = gogDeferred?.awaitSafely(warnings, "GOG deals")
+
+        val gogDeals = gogDeferred?.awaitSafely { error: Exception -> networkFailure(error) }
             .reportFailure(warnings, "GOG deals")
             ?.valueOrNull()
             ?.map { gog.toDeal(it) }
@@ -87,9 +121,12 @@ class DealRepository(
     }
 
     /** Giveaways touching [date] — used by future calendar days. */
-    suspend fun giveawaysForDate(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<Deal> =
-        dedupe(
-            epic.fetchFreeGames().valueOrNull().orEmpty()
+    suspend fun giveawaysForDate(
+        date: LocalDate,
+        country: String = DEFAULT_COUNTRY,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<Deal> = dedupe(
+            epic.fetchFreeGames(country).valueOrNull().orEmpty()
                 .filter { giveaway ->
                     val start = giveaway.startMillis.toLocalDate(zone)
                     val end = giveaway.endMillis.toLocalDate(zone)
@@ -107,10 +144,11 @@ class DealRepository(
     suspend fun giveawayDays(
         from: LocalDate,
         to: LocalDate,
+        country: String = DEFAULT_COUNTRY,
         zone: ZoneId = ZoneId.systemDefault(),
     ): Set<LocalDate> {
         val days = mutableSetOf<LocalDate>()
-        for (giveaway in epic.fetchFreeGames().valueOrNull().orEmpty()) {
+        for (giveaway in epic.fetchFreeGames(country).valueOrNull().orEmpty()) {
             val start = giveaway.startMillis.toLocalDate(zone)
             val end = giveaway.endMillis.toLocalDate(zone)
 
@@ -143,38 +181,51 @@ class DealRepository(
      *
      * The desktop build keyed on `(store, lowercased title, rounded price)`, which collapsed two
      * different editions that happen to share a title and price. Here a duplicate is the same
-     * store and the same store-native id — the only reliable notion of "the same deal".
+     * store-native id — the only reliable notion of "the same deal".
+     *
+     * Ranking never compares amounts from different currencies: a GOG dollar row is not "cheaper"
+     * than a Steam row for the selected region just because its number is smaller. Unknown prices
+     * (NaN) always rank last, so a price-less row cannot masquerade as a bargain.
      */
     private fun dedupe(deals: List<Deal>): List<Deal> {
         val seen = HashSet<String>(deals.size)
         val unique = deals.filter { seen.add(it.id) }
 
-        // Free games first, then by how deep the discount is.
         return unique.sortedWith(
-            compareBy<Deal> { if (it.isFree) 0 else 1 }
+            compareBy<Deal> {
+                when {
+                    !it.hasKnownPrice -> 2
+                    it.isFree -> 0
+                    else -> 1
+                }
+            }
                 .thenByDescending { it.savingsPercent }
+                // Currency is a higher-order key: amounts are only ever compared *within* one
+                // currency group, never against a number quoted in another currency.
+                .thenBy { it.currencyCode.uppercase(Locale.ROOT) }
                 .thenBy { it.salePrice }
                 .thenBy { it.id },
         )
     }
 
     /**
-     * Awaits one store's fetch, turning an unexpected throw into a warning.
+     * Awaits one store's fetch, turning an unexpected throw into a Failure outcome.
      *
-     * Cancellation is rethrown: a superseded refresh must unwind rather than be swallowed.
+     * Cancellation is rethrown: a superseded refresh must unwind rather than be swallowed. This
+     * deliberately does **not** append a warning — [reportFailure] is the single reporting point,
+     * so a throw and a returned Failure produce exactly one warning each, never two.
      */
-    private suspend fun <T> Deferred<Outcome<T>>.awaitSafely(
-        warnings: MutableList<String>,
-        label: String,
-    ): Outcome<T> = try {
+    private suspend fun <T> Deferred<T>.awaitSafely(onError: (Exception) -> T): T = try {
         await()
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (error: Exception) {
-        val message = error.message ?: "unknown error"
-        warnings += "$label unavailable: $message"
-        Outcome.Failure(Outcome.Reason.NETWORK, message)
+        onError(error)
     }
+
+    /** The canonical shape of a store that failed loudly instead of returning a Failure. */
+    private fun networkFailure(error: Exception): Outcome.Failure =
+        Outcome.Failure(Outcome.Reason.NETWORK, error.message ?: "unknown error")
 
     /**
      * Surfaces a store that answered with a failure.
@@ -193,11 +244,27 @@ class DealRepository(
         return this
     }
 
+    /**
+     * Display-only currency hint for the region the request is for.
+     *
+     * Delegates to the app's canonical country mapping so the code cannot drift from the one used
+     * everywhere else. It is never used to convert or relabel a price: GOG keeps its own quoted
+     * currency, and a blank code stays a bare amount.
+     */
+    private fun currencyCodeFor(country: String): String = DeviceRegion.from(country).currencyCode
+
     private fun Long.toLocalDate(zone: ZoneId): LocalDate =
         java.time.Instant.ofEpochMilli(this).atZone(zone).toLocalDate()
 
-    private companion object {
+    companion object {
         /** Upper bound on days one giveaway may mark, so a bad feed entry cannot run away. */
         const val MAX_MARKED_DAYS_PER_GIVEAWAY = 60
+        /** Only used by callers that do not have a region to forward. */
+        const val DEFAULT_COUNTRY = "US"
+        /**
+         * Sentinel "no cap" limit. Store services paginate when they see a limit above their page
+         * size; in-memory fakes simply return everything they hold.
+         */
+        const val ALL_DEALS_LIMIT = 10_000
     }
 }

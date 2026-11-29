@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -79,6 +80,7 @@ import com.discounthunter.android.ui.components.Pill
 import com.discounthunter.android.ui.components.PriceLine
 import com.discounthunter.android.ui.components.SectionHeader
 import com.discounthunter.android.ui.components.StoreBadge
+import kotlin.math.roundToInt
 
 /**
  * A game's detail page.
@@ -206,15 +208,17 @@ fun DetailScreen(
                 // The inline player lives in the page, between the header and the row of trailers, so
                 // it can be opened without losing your place or hiding the rest of the page.
                 //
-                // It deliberately stays composed while the full-screen overlay is up and sliding in.
-                // Removing it at the instant `isFullScreen` flips leaves a frame where the page has
-                // no player and the overlay has not arrived yet — a visible flash on every expand.
-                // The overlay is drawn on top, so the card underneath is simply covered.
+                // The card stays composed while the overlay slides in (removing it the instant
+                // `isFullScreen` flips used to flash an empty slot), but it must NOT keep hold of the
+                // shared player: an ExoPlayer bound to two PlayerViews leaves a dead surface on the
+                // one underneath when the overlay collapses. `active` hands the player to exactly one
+                // surface at a time; PlayerSurface detaches it on disposal.
                 if (playback != null && trailerPlayer != null) {
                     item(key = "trailer-player") {
                         TrailerPlayerCard(
                             player = trailerPlayer,
                             trailer = playback.trailer,
+                            active = !playback.isFullScreen,
                             onExpand = viewModel::expandTrailer,
                             onOpenExternally = { onOpenUrl(it, null) },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -301,7 +305,7 @@ fun DetailScreen(
                         points = state.priceHistory,
                         sources = historySources,
                         selected = state.selectedHistorySource,
-                        currencySymbol = state.currencySymbol,
+                        currencyCode = state.currencyCode,
                         onSelectSource = viewModel::selectHistorySource,
                         onOpenSource = { source ->
                             viewModel.historyUrl(source)?.let { onOpenUrl(it, null) }
@@ -563,11 +567,13 @@ private fun OfferRow(
                         chosenCode = currencyCode,
                         isFree = offer.isFree,
                         compact = true,
+                        unavailable = !offer.hasKnownPrice,
                     )
+                    // Round rather than truncate: 0.6% passed the guard but `toInt()` printed "-0%".
                     if (!offer.isFree && offer.savingsPercent > 0.5) {
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "-${offer.savingsPercent.toInt()}%",
+                            text = "-${offer.savingsPercent.roundToInt().coerceIn(0, 100)}%",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -587,6 +593,19 @@ private fun OfferRow(
     }
 }
 
+/**
+ * A stable identity for a trailer row.
+ *
+ * `name + kind` collided whenever two entries were both called "Trailer" with the same kind, which
+ * made `LazyRow` throw on duplicate keys. The video id / URL is the real identity; the name/kind
+ * pair is only a last-resort fallback for an entry with no address at all.
+ */
+private fun trailerKey(trailer: Trailer): String =
+    trailer.youtubeId.takeIf { it.isNotBlank() }
+        ?: trailer.streamUrl.takeIf { it.isNotBlank() }
+        ?: trailer.webUrl.takeIf { it.isNotBlank() }
+        ?: "trailer:${trailer.kind.name}:${trailer.name}"
+
 @Composable
 private fun TrailerRow(
     trailers: List<Trailer>,
@@ -599,7 +618,7 @@ private fun TrailerRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(items = trailers, key = { it.name + it.kind }) { trailer ->
+        items(items = trailers, key = { trailerKey(it) }) { trailer ->
             val isPlaying = trailer.streamUrl == playing
             Column(
                 modifier = Modifier
@@ -672,12 +691,18 @@ private fun ScreenshotRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Keyed by URL: a recycled tile can never inherit the previous shot's image.
-        items(items = screenshots, key = { it.fullUrl }) { shot ->
+        itemsIndexed(items = screenshots, key = { _, shot -> shot.fullUrl }) { index, shot ->
             NetworkArtwork(
                 // The small variant first so a gallery of sixteen never downloads sixteen
                 // 1920x1080 files; the full-size URL is only used by the viewer.
                 candidates = listOf(shot.thumbUrl, shot.fullUrl),
-                contentDescription = null,
+                // A tappable image needs a name for TalkBack; the existing resource already
+                // carries the "Screenshot N of M" wording used by the full-screen viewer.
+                contentDescription = stringResource(
+                    R.string.detail_screenshot_of,
+                    index + 1,
+                    screenshots.size,
+                ),
                 modifier = Modifier
                     .width(230.dp)
                     .aspectRatio(16f / 9f)

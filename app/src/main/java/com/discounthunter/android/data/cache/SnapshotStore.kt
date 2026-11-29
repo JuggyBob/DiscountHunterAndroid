@@ -10,6 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -22,6 +24,7 @@ import kotlinx.serialization.json.put
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Per-day snapshots of the deal feed, so browsing to a past date still shows something useful.
@@ -47,13 +50,15 @@ class SnapshotStore(
                         put("id", deal.id)
                         put("title", deal.title)
                         put("thumb", deal.thumbUrl)
-                        put("salePrice", deal.salePrice)
-                        put("normalPrice", deal.normalPrice)
-                        put("savings", deal.savingsPercent)
+                        put("salePrice", priceElement(deal.salePrice))
+                        put("normalPrice", priceElement(deal.normalPrice))
+                        put("savings", priceElement(deal.savingsPercent))
                         put("store", deal.store.id)
                         put("identity", deal.identity?.key.orEmpty())
                         put("url", deal.storeUrl)
                         put("schedule", deal.scheduleStatus.name)
+                        // A restored card must keep the store's own symbol, not borrow one.
+                        put("currencyCode", deal.currencyCode)
                     }
                 },
             )
@@ -80,12 +85,13 @@ class SnapshotStore(
      *
      * This is the one price history the app can honestly produce: the daily snapshots it already
      * writes for the calendar. It needs no scraping, works offline, and gets more useful the more
-     * days the user browses. The cheapest price recorded on each day wins, because a day can hold
-     * several rows for the same game across stores.
+     * days the user browses. The cheapest price recorded on each day wins, but only *within one
+     * currency*: a 3 USD row is not cheaper than a 5 GBP row just because 3 < 5. Each (day, currency)
+     * pair therefore keeps its own minimum and becomes its own point.
      */
     suspend fun priceHistory(identity: GameIdentity, country: String = DEFAULT_COUNTRY): List<PricePoint> = withContext(io) {
         try {
-            val perDay = mutableMapOf<Long, Double>()
+            val perDay = mutableMapOf<Pair<Long, String>, Double>()
             val files = filesFor(country)
             for (file in files) {
                 if (!file.isFile || !file.name.endsWith(".json")) continue
@@ -98,12 +104,16 @@ class SnapshotStore(
                 }.getOrNull() ?: continue
                 for (element in array) {
                     val deal = parseDeal(element as? JsonObject) ?: continue
-                    if (deal.identity != identity || deal.salePrice < 0) continue
-                    val current = perDay[day]
-                    if (current == null || deal.salePrice < current) perDay[day] = deal.salePrice
+                    if (deal.identity != identity || !deal.hasKnownPrice) continue
+                    val key = day to deal.currencyCode
+                    val current = perDay[key]
+                    if (current == null || deal.salePrice < current) perDay[key] = deal.salePrice
                 }
             }
-            perDay.entries.sortedBy { it.key }.map { PricePoint(it.key, it.value) }
+            perDay.entries
+                .sortedWith(compareBy<Map.Entry<Pair<Long, String>, Double>> { it.key.first }
+                    .thenBy { it.key.second })
+                .map { PricePoint(it.key.first, it.value, it.key.second) }
         } catch (_: Exception) {
             emptyList()
         }
@@ -171,7 +181,9 @@ class SnapshotStore(
     }
 
     private fun regionDirectory(country: String): File =
-        File(directory, country.trim().uppercase().ifEmpty { DEFAULT_COUNTRY })
+        // Locale.ROOT keeps folder names stable across device languages ("id" must not become
+        // "İD" on a Turkish device). The (day, currency) grouping below is unaffected.
+        File(directory, country.trim().uppercase(Locale.ROOT).ifEmpty { DEFAULT_COUNTRY })
 
     private fun fileFor(date: LocalDate, country: String): File {
         val dir = regionDirectory(country)
@@ -197,8 +209,9 @@ class SnapshotStore(
                 id = json.str("id").orEmpty(),
                 title = json.str("title").orEmpty(),
                 thumbUrl = json.str("thumb").orEmpty(),
-                salePrice = json.double("salePrice") ?: 0.0,
-                normalPrice = json.double("normalPrice") ?: 0.0,
+                // A snapshot row with no recorded amount is unknown, not a free deal.
+                salePrice = json.double("salePrice") ?: Double.NaN,
+                normalPrice = json.double("normalPrice") ?: Double.NaN,
                 savingsPercent = json.double("savings") ?: 0.0,
                 store = store,
                 identity = identity,
@@ -206,12 +219,20 @@ class SnapshotStore(
                 scheduleStatus = runCatching {
                     ScheduleStatus.valueOf(json.str("schedule").orEmpty())
                 }.getOrDefault(ScheduleStatus.NONE),
+                currencyCode = json.str("currencyCode").orEmpty(),
             )
         } catch (_: Exception) {
             // One unreadable row must not invalidate the whole snapshot.
             null
         }
     }
+
+    /**
+     * NaN and Infinity would be written as bare literals, which are not valid JSON and make the
+     * whole day's file unreadable. A JSON null round-trips back to NaN in [parseDeal].
+     */
+    private fun priceElement(value: Double): JsonElement =
+        if (value.isFinite()) JsonPrimitive(value) else JsonNull
 
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -223,7 +244,9 @@ class SnapshotStore(
         (this[key] as? JsonPrimitive)?.let { it.intOrNull ?: it.content.toIntOrNull() }
 
     private companion object {
-        const val MAX_SNAPSHOT_DEALS = 200
+        // The Deals feed is deliberately complete (wishlisted rows must not vanish), so a
+        // daily snapshot must not silently truncate it. Keep a generous safety ceiling only.
+        const val MAX_SNAPSHOT_DEALS = 10_000
         /** Region used when a caller does not name one; matches the app's default currency. */
         const val DEFAULT_COUNTRY = "US"
     }

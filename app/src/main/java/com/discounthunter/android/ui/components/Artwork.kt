@@ -46,7 +46,12 @@ fun NetworkArtwork(
     shape: Shape = ArtworkShape,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
-    val urls = remember(candidates) { candidates.filter { it.isNotBlank() }.distinct() }
+    // Callers build this list inline on every composition, so keying on list *identity* would
+    // rebuild `urls` each time and restart the fallback below — re-requesting the failed first
+    // candidate forever. Key on the candidate contents instead; a genuinely different URL set
+    // still resets the attempt counter.
+    val urlsKey = candidates.joinToString("\u0000")
+    val urls = remember(urlsKey) { candidates.filter { it.isNotBlank() }.distinct() }
     var attempt by remember(urls) { mutableIntStateOf(0) }
     val url = urls.getOrNull(attempt)
 
