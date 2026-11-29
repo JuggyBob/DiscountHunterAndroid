@@ -76,19 +76,16 @@ jobs:
           path: app/build/reports/lint-results-debug.html
           retention-days: 14
 
-      - name: Build debug and release APKs
-        run: ./gradlew assembleDebug assembleRelease --stacktrace
+      - name: Build debug APK
+        # `assembleRelease` deliberately hard-fails without the release key, and CI
+        # does not have it: the signed release APK is built, verified and published by
+        # release.yml on a `v*` tag. Building it here would either fail or ship an
+        # incorrectly signed artifact, so this gate only builds the debug variant.
+        run: ./gradlew assembleDebug --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/*.apk
-          retention-days: 14
-
-      - name: Upload release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-release-unsigned
-          path: app/build/outputs/apk/release/*.apk
           retention-days: 14
