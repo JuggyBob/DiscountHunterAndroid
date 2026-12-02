@@ -39,7 +39,7 @@ jobs:
           # Temurin is the JDK this project is built against; the Gradle wrapper
           # needs a JDK even though the app targets JVM 11 bytecode.
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
