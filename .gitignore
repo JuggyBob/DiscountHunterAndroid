@@ -1,73 +1,51 @@
-# ---- Gradle / Android build output -------------------------------------------
-build/
+# Gradle & Kotlin caches
 .gradle/
-.cxx/
+.kotlin/
+
+# Build outputs
+/build/
+app/build/
+*/build/
+.build-outputs/
 *.apk
 *.aab
 *.ap_
 *.dex
 *.class
-*.jar
-!gradle/wrapper/gradle-wrapper.jar
-output-metadata.json
-baselineProfiles/
 
-# There is deliberately no exception re-including an APK. Release binaries are
-# attached to a GitHub Release by the Release workflow, never committed: a binary
-# in the repository is served through the raw file path, which a phone browser
-# refuses or saves under the wrong name, and it bloats every clone for no gain.
+# Native build artifacts
+.externalNativeBuild/
+.cxx/
 
-# ---- Local machine configuration ---------------------------------------------
+# Local environment & API secrets (keep .env.example tracked)
 local.properties
-*.keystore
-*.jks
-keystore.properties
-signing.properties
-
-# ---- IDE --------------------------------------------------------------------
-.idea/
-*.iml
-*.ipr
-*.iws
-.fleet/
-.navigation/
-captures/
-*.hprof
-
-# Android Studio / IntelliJ
-out/
-.idea/**/workspace.xml
-.idea/**/tasks.xml
-.idea/**/usage.statistics.xml
-.idea/**/dictionaries
-.idea/**/shelf/
-
-# ---- Gradle -----------------------------------------------------------------
-!gradle/wrapper/gradle-wrapper.jar
-.gradletasknamecache/
-.kotlin/
-
-# ---- OS noise ---------------------------------------------------------------
-.DS_Store
-Thumbs.db
-Desktop.ini
-*.swp
-*~
-.directory
-
-# ---- Logs and diagnostics ---------------------------------------------------
-*.log
-logs/
-crashlytics-build.log
-
-# ---- Local AndroidForge verification state (not part of the release) --------
-.androidforge/
-conformance/
-.artifacts/
-
-# ---- Secrets ----------------------------------------------------------------
-secrets.properties
+/local.properties
 .env
 .env.*
-*.p12
-*.pem
+!.env.example
+
+# Keystores & signing credentials
+*.jks
+*.keystore
+debug.keystore
+keystore.properties
+
+# Android Studio / IntelliJ IDEA transient files
+*.iml
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+/.idea/.name
+/.idea/compiler.xml
+/.idea/deploymentTargetSelector.xml
+/.idea/misc.xml
+captures/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*~
+*.swp

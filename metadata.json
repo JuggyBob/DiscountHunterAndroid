@@ -1,0 +1,6 @@
+{
+  "name": "Discount Hunter",
+  "description": "Discover and compare trustworthy video game deals across Steam, Epic Games Store, and GOG.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
