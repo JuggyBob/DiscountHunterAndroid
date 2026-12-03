@@ -4,7 +4,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/JuggyBob/DiscountHunterAndroid/ci.yml?branch=main&style=flat&label=CI)](https://github.com/JuggyBob/DiscountHunterAndroid/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/badge/version-2.0.0-2ea44f?style=flat)](https://github.com/JuggyBob/DiscountHunterAndroid/releases/tag/v2.0.0)
-[![Unit tests](https://img.shields.io/badge/unit%20tests-27%20passed-2ea44f?style=flat)](https://github.com/JuggyBob/DiscountHunterAndroid/actions/workflows/android-ci.yml)
+[![Unit tests](https://img.shields.io/badge/unit%20tests-27%20passed-2ea44f?style=flat)](https://github.com/JuggyBob/DiscountHunterAndroid/actions/workflows/ci.yml)
 [![Minimum Android](https://img.shields.io/badge/Android-7.0%2B%20%28API%2024%29-2ea44f?style=flat)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-Apache--2.0-2ea44f?style=flat)](LICENSE)
 
