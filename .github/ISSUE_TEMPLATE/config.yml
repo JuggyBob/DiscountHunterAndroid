@@ -1,8 +1,3 @@
-blank_issues_enabled: false
-contact_links:
-  - name: Security vulnerability
-    url: https://github.com/JuggyBob/DiscountHunterAndroid/security/advisories/new
-    about: Report a vulnerability privately. Please do not open a public issue for one.
-  - name: Question or discussion
-    url: https://github.com/JuggyBob/DiscountHunterAndroid/discussions
-    about: Ask a question, or discuss an idea before turning it into a feature request.
+blank_issues_enabled: true
+# Security vulnerabilities must NOT be submitted as public issues.
+# See SECURITY.md for GitHub Private Vulnerability Reporting instructions.

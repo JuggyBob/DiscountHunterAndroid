@@ -1,109 +1,82 @@
-name: Bug report
-about: Something in the app does not work, or works incorrectly
-title: "[Bug] "
-labels: bug
-assignees: ''
-# Thanks for filing this.
-#
-# Two things make a bug report dramatically more useful:
-#
-#   1. The steps, exactly as you performed them.
-#   2. A log export. Settings -> Diagnostics -> Export logs writes a file
-#      containing the last few hundred app messages plus your device and memory
-#      info, and hands it to your share sheet. Drag it onto this issue, or paste
-#      it into the last box below. If the app crashed, the crash is captured
-#      before the process dies, so the file has the run-up to the failure.
-#
-# If you are not sure whether something is a bug, that is fine - open the issue
-# anyway and we will work it out.
+name: Bug Report
+description: Report a crash, incorrect store pricing, UI glitch, or unexpected behavior in Discount Hunter.
+title: "[Bug]: "
+labels: ["bug", "triage"]
 body:
-  - type: textarea
-    id: what
+  - type: markdown
     attributes:
-      label: What happened
-      description: A clear, one or two sentence description of the problem.
-      placeholder: The wishlist shows a different price for the same game than its detail page does.
+      value: |
+        Thank you for reporting an issue in **Discount Hunter**.
+        **Security notice:** Do not file public issues for security vulnerabilities—follow `SECURITY.md` instead.
+        **Privacy reminder:** Never include API keys, passwords, tokens, keystores, or personal data in logs or screenshots.
+
+  - type: input
+    id: app_version
+    attributes:
+      label: App Version / Commit
+      description: Found in Settings -> About (e.g., 1.0 (1) or commit SHA).
+      placeholder: "1.0 (versionCode 1)"
     validations:
       required: true
-  - type: textarea
-    id: expected
+
+  - type: input
+    id: android_device
     attributes:
-      label: What I expected instead
-      description: What you thought would happen.
+      label: Android Version & Device
+      description: Android OS version and device/emulator model.
+      placeholder: "Android 15 / Pixel 8"
     validations:
       required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area / Storefront
+      options:
+        - Steam
+        - Epic Games Store
+        - GOG
+        - Deals / Calendar
+        - Search / Game Details
+        - Wishlist / Notifications
+        - Appearance / Settings
+        - Other
+    validations:
+      required: true
+
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
-      description: >
-        Exact taps, in order. "Tapped the star on the DLC at the bottom of the
-        search results, then switched to the Wishlist tab" is far more useful
-        than "wishlisted a DLC".
+      label: Steps to Reproduce
+      description: Clear step-by-step instructions to reproduce the issue.
       placeholder: |
-        1. Opened the Search tab
-        2. Searched for "elden ring"
-        3. Scrolled to the bottom
-        4. Tapped the star on "Elden Gunfire 2 Demo"
-        5. Switched to the Wishlist tab
+        1. Open Discount Hunter and select region...
+        2. Tap on...
+        3. Observe...
     validations:
       required: true
-  - type: dropdown
-    id: frequency
+
+  - type: textarea
+    id: expected
     attributes:
-      label: How often does this happen?
-      options:
-        - Every time
-        - Sometimes - roughly how often?
-        - Only once, that I have seen
+      label: Expected Behavior
+      description: What did you expect to happen?
     validations:
       required: true
-  - type: input
-    id: version
+
+  - type: textarea
+    id: actual
     attributes:
-      label: App version
-      description: Settings - About. Also present in the log export.
-      placeholder: 1.0.0-release
+      label: Actual Behavior
+      description: What actually happened?
     validations:
-      required: false
-  - type: input
-    id: android
-    attributes:
-      label: Android version and device
-      description: Also present in the log export.
-      placeholder: Android 14, Pixel 7a
-    validations:
-      required: false
-  - type: dropdown
-    id: currency
-    attributes:
-      label: Currency setting
-      description: >
-        Prices are converted rather than relabelled, and conversion is the most
-        likely place for a pricing bug to live - so this genuinely narrows it down.
-      options:
-        - USD
-        - EUR
-        - GBP
-    validations:
-      required: false
+      required: true
+
   - type: textarea
     id: logs
     attributes:
-      label: Log export
-      description: >
-        The contents of the file from Settings - Diagnostics - Export logs. Nothing
-        personal is recorded. You can also just attach the file to the issue.
+      label: Logs, Diagnostics, or Screenshots
+      description: |
+        Optional: Paste sanitized output from Settings -> Diagnostics (Copy Report) or Logcat excerpts, or attach screenshots.
+        Ensure all personal information, tokens, and credentials are redacted before submitting.
       render: text
-    validations:
-      required: false
-  - type: textarea
-    id: extra
-    attributes:
-      label: Anything else
-      description: >
-        Network conditions, low storage, anything unusual. Related issue numbers,
-        if you found one while searching. Screenshots can be dragged onto the issue
-        body directly.
-    validations:
-      required: false

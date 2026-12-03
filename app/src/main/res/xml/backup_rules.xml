@@ -1,21 +1,13 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!--
-    Backup rules (Android 11 and below).
-
-    The application sets allowBackup="false": the settings DataStore holds linked account names and
-    recent searches alongside ordinary preferences, and a single file cannot be excluded per key.
-    Copying that file to cloud storage or a new device would copy the account names and search
-    history. Nothing in the app needs a restored copy to work — settings and the wishlist are
-    recreated through normal use — so the safe default is no backup at all.
-
-    These exclusions are kept as a second line of defence if allowBackup is ever turned back on:
-    the datastore (accounts, recent searches, wishlist), the alert records and every shared
-    preference (install outcomes, alarm times) stay on the device. Diagnostics logs are written to
-    cache/exports, which the platform never includes in a backup.
+<?xml version="1.0" encoding="utf-8"?><!--
+   Sample backup rules file; uncomment and customize as necessary.
+   See https://developer.android.com/guide/topics/data/autobackup
+   for details.
+   Note: This file is ignored for devices older than API 31
+   See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <exclude domain="file" path="datastore/" />
-    <exclude domain="file" path="alerts/" />
-    <exclude domain="file" path="snapshots/" />
-    <exclude domain="sharedpref" path="." />
+    <!--
+   <include domain="sharedpref" path="."/>
+   <exclude domain="sharedpref" path="device.xml"/>
+-->
 </full-backup-content>

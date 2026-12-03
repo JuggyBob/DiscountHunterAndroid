@@ -1,26 +1,19 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!--
-    Backup and device-transfer rules (Android 12 and above).
-
-    allowBackup="false" is the effective setting. linked account names and recent searches share one
-    DataStore file with settings and the wishlist, so they cannot be excluded on a per-key basis;
-    allowing the file to travel would copy that private data to the cloud and to a new device.
-
-    The exclusions below are the belt-and-braces version for anyone who re-enables backup: no user
-    data file or preference is eligible, and diagnostics exports remain in cache/exports, outside
-    every backup domain.
+<?xml version="1.0" encoding="utf-8"?><!--
+   Sample data extraction rules file; uncomment and customize as necessary.
+   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
+   for details.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="file" path="datastore/" />
-        <exclude domain="file" path="alerts/" />
-        <exclude domain="file" path="snapshots/" />
-        <exclude domain="sharedpref" path="." />
+        <!-- TODO: Use <include> and <exclude> to control what is backed up.
+        <include .../>
+        <exclude .../>
+        -->
     </cloud-backup>
+    <!--
     <device-transfer>
-        <exclude domain="file" path="datastore/" />
-        <exclude domain="file" path="alerts/" />
-        <exclude domain="file" path="snapshots/" />
-        <exclude domain="sharedpref" path="." />
+        <include .../>
+        <exclude .../>
     </device-transfer>
+    -->
 </data-extraction-rules>

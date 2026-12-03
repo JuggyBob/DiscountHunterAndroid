@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome price tag silhouette with punched eyelet and gamepad cutout -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M42,30 L60,30 Q62,30 63.5,31.5 L69,37 Q70.5,38.5 70.5,40.5 L70.5,73 A5,5 0 0,1 65.5,78 L37.5,78 A5,5 0 0,1 32.5,73 L32.5,40.5 Q32.5,38.5 34,37 L39.5,31.5 Q41,30 42,30 Z M51.5,35 A2.8,2.8 0 1,0 51.5,40.6 A2.8,2.8 0 1,0 51.5,35 Z M43.4,49.5 C40.8,49.5 38.8,51.5 38.4,54.1 L37.4,62.9 C37.1,65.3 38.9,67.1 40.9,67.1 C42.2,67.1 43.3,66.4 44.1,65.2 L45.9,62.6 C46.4,61.9 47.1,61.5 48.0,61.5 L55.0,61.5 C55.9,61.5 56.6,61.9 57.1,62.6 L58.9,65.2 C59.7,66.4 60.8,67.1 62.1,67.1 C64.1,67.1 65.9,65.3 65.6,62.9 L64.6,54.1 C64.2,51.5 62.2,49.5 59.6,49.5 Z" />
+</vector>

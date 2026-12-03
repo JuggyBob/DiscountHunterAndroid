@@ -59,7 +59,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -76,6 +76,14 @@ jobs:
       # call graph, and the analysis dies with "CodeQL could not process any code
       # written in Java/Kotlin". The build still prints BUILD SUCCESSFUL, which is
       # what makes this so confusing to diagnose.
+      - name: Generate ephemeral debug keystore if missing
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
       - name: Build
         run: ./gradlew assembleDebug --no-build-cache --stacktrace
 
