@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -119,8 +120,10 @@ fun SettingsAboutScreen(
     }
 
   Scaffold(
+    contentWindowInsets = WindowInsets(0),
     topBar = {
       TopAppBar(
+        windowInsets = WindowInsets(0),
         title = { Text("About") },
         navigationIcon = {
           IconButton(
@@ -131,7 +134,7 @@ fun SettingsAboutScreen(
           }
         },
       )
-    }
+    },
   ) { innerPadding ->
     LazyColumn(
       modifier = Modifier.fillMaxSize().padding(innerPadding).testTag("settings_about_screen"),
@@ -547,8 +550,10 @@ fun SettingsDiagnosticsScreen(
   }
 
   Scaffold(
+    contentWindowInsets = WindowInsets(0),
     topBar = {
       TopAppBar(
+        windowInsets = WindowInsets(0),
         title = { Text("Diagnostics") },
         navigationIcon = {
           IconButton(
@@ -559,7 +564,7 @@ fun SettingsDiagnosticsScreen(
           }
         },
       )
-    }
+    },
   ) { innerPadding ->
     LazyColumn(
       modifier = Modifier.fillMaxSize().padding(innerPadding).testTag("settings_diagnostics_screen"),

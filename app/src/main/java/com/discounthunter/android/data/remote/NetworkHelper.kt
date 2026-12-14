@@ -57,7 +57,7 @@ open class NetworkHelper(private val context: Context?) {
         Request.Builder()
           .url(url)
           .header("Accept", "application/json")
-          .header("User-Agent", "DiscountHunter-Android/2.0.0")
+          .header("User-Agent", "DiscountHunter-Android/2.0.1")
       headers.forEach { (k, v) -> builder.header(k, v) }
 
       executeRequest(store, builder.build())
@@ -79,7 +79,7 @@ open class NetworkHelper(private val context: Context?) {
           .url(url)
           .post(body)
           .header("Accept", "application/json")
-          .header("User-Agent", "DiscountHunter-Android/2.0.0")
+          .header("User-Agent", "DiscountHunter-Android/2.0.1")
       headers.forEach { (k, v) -> builder.header(k, v) }
 
       executeRequest(store, builder.build())
@@ -109,7 +109,7 @@ open class NetworkHelper(private val context: Context?) {
           Request.Builder()
             .url(url)
             .header("Accept", "application/json")
-            .header("User-Agent", "DiscountHunter-Android/2.0.0")
+            .header("User-Agent", "DiscountHunter-Android/2.0.1")
         if (postJsonBody != null) {
           builder.post(postJsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
         } else {
@@ -390,4 +390,6 @@ object HtmlCleaner {
       }
     return out
   }
+
+  fun decodeEntities(input: String): String = decodeHtmlEntities(input)
 }

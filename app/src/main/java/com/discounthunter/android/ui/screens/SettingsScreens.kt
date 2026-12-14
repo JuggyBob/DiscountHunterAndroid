@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -114,7 +115,7 @@ fun SettingsHubScreen(
 ) {
   LazyColumn(
     modifier = modifier.fillMaxSize().testTag("settings_hub"),
-    contentPadding = PaddingValues(16.dp),
+    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     item {
@@ -300,8 +301,10 @@ fun SettingsAppearanceScreen(
   val isAmoled = LocalIsAmoled.current
 
   Scaffold(
+    contentWindowInsets = WindowInsets(0),
     topBar = {
       TopAppBar(
+        windowInsets = WindowInsets(0),
         title = { Text("Appearance") },
         navigationIcon = {
           IconButton(
@@ -312,7 +315,7 @@ fun SettingsAppearanceScreen(
           }
         },
       )
-    }
+    },
   ) { innerPadding ->
     LazyColumn(
       modifier = Modifier.fillMaxSize().padding(innerPadding).testTag("settings_appearance_screen"),
@@ -847,8 +850,10 @@ fun SettingsPreferencesScreen(
   }
 
   Scaffold(
+    contentWindowInsets = WindowInsets(0),
     topBar = {
       TopAppBar(
+        windowInsets = WindowInsets(0),
         title = { Text("User Preferences") },
         navigationIcon = {
           IconButton(
@@ -859,7 +864,7 @@ fun SettingsPreferencesScreen(
           }
         },
       )
-    }
+    },
   ) { innerPadding ->
     LazyColumn(
       modifier =
@@ -1174,8 +1179,10 @@ fun SettingsSupportScreen(
   val isAmoled = LocalIsAmoled.current
 
   Scaffold(
+    contentWindowInsets = WindowInsets(0),
     topBar = {
       TopAppBar(
+        windowInsets = WindowInsets(0),
         title = { Text("Support") },
         navigationIcon = {
           IconButton(
@@ -1186,7 +1193,7 @@ fun SettingsSupportScreen(
           }
         },
       )
-    }
+    },
   ) { innerPadding ->
     LazyColumn(
       modifier = Modifier.fillMaxSize().padding(innerPadding).testTag("settings_support_screen"),

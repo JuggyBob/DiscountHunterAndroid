@@ -1,0 +1,7 @@
+---
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + "/";
+---
+<a class="brand" href={base} aria-label="Discount Hunter home">
+  <span class="brand-mark"><img src={base + "icon.png"} alt="" width="42" height="42" /></span>
+  <span class="brand-name">Discount Hunter<span class="brand-sub">Steam · Epic · GOG deals</span></span>
+</a>

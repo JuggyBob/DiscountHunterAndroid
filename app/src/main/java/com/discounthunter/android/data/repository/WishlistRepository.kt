@@ -118,11 +118,23 @@ class WishlistRepository(private val dao: WishlistDao) {
   private fun WishlistEntity.toUnifiedDeal(stableIndex: Int): UnifiedGameDeal {
     val bestStore = bestStoreId?.let { runCatching { StoreId.valueOf(it) }.getOrNull() }
     val coverSrc = coverSource?.let { runCatching { StoreId.valueOf(it) }.getOrNull() }
+    val derivedOriginalMinor =
+      if (bestAmountMinor != null) {
+        when {
+          bestDiscountPercent in 1..99 && bestAmountMinor > 0L ->
+            ((bestAmountMinor * 100L) / (100 - bestDiscountPercent)).coerceAtLeast(bestAmountMinor + 1L)
+          (isConfirmedFree || bestDiscountPercent >= 100) && !bestOriginalFormatted.isNullOrBlank() ->
+            maxOf(100L, bestAmountMinor + 1L)
+          !bestOriginalFormatted.isNullOrBlank() && bestDiscountPercent > 0 ->
+            bestAmountMinor + 1L
+          else -> null
+        }
+      } else null
     val cachedPrice =
       if (bestPriceFormatted != null && bestCurrencyCode != null && bestAmountMinor != null) {
         PriceInfo(
           amountMinorUnits = bestAmountMinor,
-          originalAmountMinorUnits = null,
+          originalAmountMinorUnits = derivedOriginalMinor,
           currencyCode = bestCurrencyCode,
           formattedFinal = bestPriceFormatted,
           formattedOriginal = bestOriginalFormatted,

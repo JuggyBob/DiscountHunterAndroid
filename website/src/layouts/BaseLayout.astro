@@ -1,0 +1,162 @@
+---
+import Logo from "../components/Logo.astro";
+import "../styles/global.css";
+
+interface Props {
+  title: string;
+  description: string;
+  current?: "home" | "docs";
+}
+
+const { title, description, current } = Astro.props;
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + "/";
+const releaseApk = "https://github.com/JuggyBob/DiscountHunterAndroid/releases/download/v2.0.1/discount-hunter-2.0.1.apk";
+const repo = "https://github.com/JuggyBob/DiscountHunterAndroid";
+---
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{title}</title>
+<meta name="description" content={description} />
+<meta name="theme-color" content="#150f1d" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content={title} />
+<meta property="og:description" content={description} />
+<meta property="og:image" content="https://juggybob.github.io/DiscountHunterAndroid/screenshots/deals.webp" />
+<link rel="icon" type="image/png" href={base + "icon.png"} />
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="cursor-glow" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <Logo />
+    <button class="menu-btn" id="menuBtn" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks">☰</button>
+    <nav class="nav-links" id="navLinks" aria-label="Primary">
+      <a href={base + "#features"}>Features</a>
+      <a href={base + "#screenshots"}>Screenshots</a>
+      <a href={base + "#themes"}>Themes</a>
+      <a href={base + "docs/"} aria-current={current === "docs" ? "page" : undefined}>Docs</a>
+      <a href={repo} target="_blank" rel="noopener">GitHub</a>
+      <a class="btn btn-primary btn-sm" href={releaseApk}>Download 2.0.1</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <slot />
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <Logo />
+        <p>Every Steam, Epic and GOG discount in one calm feed. Live prices, honest comparisons, and a wishlist that survives restarts — no account, no ads, no tracking.</p>
+        <div class="footer-badges" aria-hidden="true"><span>Android 7.0+</span><span>Open source</span><span>No ads</span><span>No accounts</span></div>
+        <div class="social-row">
+          <a class="social-btn" href={repo} target="_blank" rel="noopener" aria-label="GitHub repository"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12z"/></svg></a>
+          <a class="social-btn" href={releaseApk} aria-label="Download Discount Hunter 2.0.1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg></a>
+          <a class="social-btn" href={base + "docs/"} aria-label="Documentation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a2 2 0 0 0-2-2H6.5A2.5 2.5 0 0 0 4 4.5v15z"/><path d="M4 19.5A2.5 2.5 0 0 1 6.5 22H20v-5"/></svg></a>
+        </div>
+      </div>
+      <nav class="footer-col" aria-label="Explore">
+        <h4>Explore</h4>
+        <a href={base + "#features"}>Features</a>
+        <a href={base + "#screenshots"}>Screenshots</a>
+        <a href={base + "#themes"}>Themes</a>
+        <a href={base + "docs/"}>Documentation</a>
+      </nav>
+      <nav class="footer-col" aria-label="Project">
+        <h4>Project</h4>
+        <a href={repo} target="_blank" rel="noopener">GitHub repository</a>
+        <a href={repo + "/releases/tag/v2.0.1"} target="_blank" rel="noopener">v2.0.1 release</a>
+        <a href={repo + "/blob/main/CHANGELOG.md"} target="_blank" rel="noopener">Changelog</a>
+        <a href={repo + "/blob/main/SECURITY.md"} target="_blank" rel="noopener">Security</a>
+      </nav>
+      <nav class="footer-col" aria-label="Resources">
+        <h4>Resources</h4>
+        <a href={repo + "/blob/main/README.md"} target="_blank" rel="noopener">README</a>
+        <a href={repo + "/issues"} target="_blank" rel="noopener">Report an issue</a>
+        <a href={repo + "/releases"} target="_blank" rel="noopener">All releases</a>
+        <a href={repo + "/blob/main/LICENSE"} target="_blank" rel="noopener">Apache 2.0 license</a>
+      </nav>
+    </div>
+    <div class="footer-wordmark" aria-hidden="true">DISCOUNT HUNTER</div>
+    <div class="footer-bottom">
+      <span>© 2026 Ivan Bizimoski · Discount Hunter</span>
+      <span>Steam · Epic · GOG — no accounts · no tracking</span>
+    </div>
+  </div>
+</footer>
+<div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
+<button class="to-top" id="toTop" aria-label="Back to top" title="Back to top">↑</button>
+
+<script is:inline>
+  (function () {
+    var menuBtn = document.getElementById("menuBtn");
+    var navLinks = document.getElementById("navLinks");
+    if (menuBtn && navLinks) {
+      menuBtn.addEventListener("click", function () {
+        var open = navLinks.classList.toggle("open");
+        menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        menuBtn.textContent = open ? "✕" : "☰";
+      });
+      navLinks.querySelectorAll("a").forEach(function (a) {
+        a.addEventListener("click", function () {
+          navLinks.classList.remove("open");
+          menuBtn.setAttribute("aria-expanded", "false");
+          menuBtn.textContent = "☰";
+        });
+      });
+    }
+    var sx = -9999, sy = -9999, rafPending = false;
+    function applyPointer() {
+      rafPending = false;
+      document.documentElement.style.setProperty("--mx", sx + "px");
+      document.documentElement.style.setProperty("--my", sy + "px");
+    }
+    window.addEventListener("pointermove", function (e) {
+      sx = e.clientX; sy = e.clientY;
+      var card = e.target && e.target.closest ? e.target.closest(".card") : null;
+      if (card) {
+        var r = card.getBoundingClientRect();
+        card.style.setProperty("--mx", (e.clientX - r.left) + "px");
+        card.style.setProperty("--my", (e.clientY - r.top) + "px");
+      }
+      if (!rafPending) { rafPending = true; requestAnimationFrame(applyPointer); }
+    }, { passive: true });
+
+    var revealEls = document.querySelectorAll(".reveal");
+    if ("IntersectionObserver" in window) {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+        });
+      }, { threshold: 0.12 });
+      revealEls.forEach(function (el) { io.observe(el); });
+    } else {
+      revealEls.forEach(function (el) { el.classList.add("in"); });
+    }
+
+    var prog = document.getElementById("scrollProgress");
+    var toTop = document.getElementById("toTop");
+    function onScroll() {
+      var h = document.documentElement;
+      var max = h.scrollHeight - h.clientHeight;
+      var y = h.scrollTop || document.body.scrollTop;
+      if (prog) prog.style.width = (max > 0 ? (y / max) * 100 : 0) + "%";
+      if (toTop) toTop.classList.toggle("show", y > 650);
+    }
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    if (toTop) toTop.addEventListener("click", function () {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  })();
+</script>
+</body>
+</html>

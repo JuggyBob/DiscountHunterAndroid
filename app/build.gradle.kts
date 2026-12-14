@@ -1,3 +1,5 @@
+import java.io.File
+import java.util.Properties
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 
 plugins {
@@ -9,6 +11,28 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+// Release signing secrets come from git-ignored keystore.properties or env vars
+// (STORE_FILE/KEYSTORE_PATH, STORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD), so the
+// release key itself never enters the repo. assembleRelease hard-fails below
+// when no real release key is configured; debug builds are unaffected.
+val keystoreProperties = Properties().apply {
+  val propertiesFile = rootProject.file("keystore.properties")
+  if (propertiesFile.exists()) propertiesFile.inputStream().use { load(it) }
+}
+
+fun releaseSecret(key: String): String? =
+  keystoreProperties.getProperty(key)?.takeIf { it.isNotBlank() }
+    ?: System.getenv(key)?.takeIf { it.isNotBlank() }
+
+val releaseStorePath: String? =
+  releaseSecret("KEYSTORE_PATH") ?: releaseSecret("STORE_FILE")
+
+val hasReleaseSigning: Boolean =
+  releaseStorePath != null &&
+    File(releaseStorePath).exists() &&
+    releaseSecret("STORE_PASSWORD") != null &&
+    releaseSecret("KEY_PASSWORD") != null
+
 android {
   namespace = "com.discounthunter.android"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -17,27 +41,23 @@ android {
         applicationId = "com.discounthunter.android"
     minSdk = 24
     targetSdk = 36
-    versionCode = 12
-    versionName = "2.0.0"
+    // 13 > 12 (published 2.0.0, the latest public release), so 2.0.1 installs
+    // as an update over every Discount Hunter build already out there. namespace
+    // and applicationId are identical to the published 2.0.0 tag.
+    versionCode = 13
+    versionName = "2.0.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
-  // Do not remove or modify these signingConfigs. They are necessary for building, installing,
-  // and updating Android apps in AI Studio.
   signingConfigs {
-    create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/../My-release-key"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = System.getenv("KEY_ALIAS") ?: "key0"
-      keyPassword = System.getenv("KEY_PASSWORD")
-    }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = file(releaseStorePath!!)
+        storePassword = releaseSecret("STORE_PASSWORD")
+        keyAlias = releaseSecret("KEY_ALIAS") ?: "key0"
+        keyPassword = releaseSecret("KEY_PASSWORD")
+      }
     }
   }
 
@@ -46,14 +66,10 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("release")
+      if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // Standard auto-generated debug key for local development.
     }
   }
   compileOptions {
@@ -69,6 +85,24 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+}
+
+if (!hasReleaseSigning) {
+  val requireSigning = tasks.register("requireReleaseSigning") {
+    description = "Fails assembleRelease/bundleRelease unless a real release key is configured."
+    doLast {
+      throw GradleException(
+        "assembleRelease requires release signing. Provide keystore.properties with " +
+          "STORE_FILE, STORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD (or the equivalent env vars). " +
+          "Debug builds are unaffected."
+      )
+    }
+  }
+  // configureEach (not tasks.named) so the guard also works in unsigned CI
+  // checkouts where variant tasks are not created at configuration time.
+  tasks.configureEach {
+    if (name == "assembleRelease" || name == "bundleRelease") dependsOn(requireSigning)
   }
 }
 

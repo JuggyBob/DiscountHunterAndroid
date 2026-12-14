@@ -1,0 +1,184 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import HeroPhones from "../components/HeroPhones";
+import Gallery from "../components/Gallery";
+import Counter from "../components/Counter";
+
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + "/";
+const releaseApk = "https://github.com/JuggyBob/DiscountHunterAndroid/releases/download/v2.0.1/discount-hunter-2.0.1.apk";
+const repo = "https://github.com/JuggyBob/DiscountHunterAndroid";
+---
+<BaseLayout
+  title="Discount Hunter — Every PC deal, one hunt"
+  description="Discount Hunter tracks live Steam, Epic Games Store and GOG prices in one Android feed: calendar of giveaways, honest region pricing, wishlist and alerts. No account, no ads."
+  current="home"
+>
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div class="reveal">
+        <span class="eyebrow"><span class="dot"></span> Version 2.0.1 · Android 7.0+</span>
+        <h1>Every PC deal worth hunting. <span class="grad">One calm feed.</span></h1>
+        <p class="hero-sub">
+          Discount Hunter pulls Steam, Epic Games Store and GOG into a single feed with a
+          day-by-day giveaway calendar, prices in your region, and a wishlist that keeps
+          tracking games long after the sale ends. No accounts. No ads. No noise.
+        </p>
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href={releaseApk}>Download 2.0.1</a>
+          <a class="btn btn-ghost" href={base + "docs/"}>Read the docs</a>
+        </div>
+        <p class="hero-note">Free APK from GitHub Releases. Installs over 2.0.0 and keeps your wishlist.</p>
+        <div class="hero-stats">
+          <div class="stat"><b><Counter value={3} client:visible /></b><span>Storefronts</span></div>
+          <div class="stat"><b><Counter value={15} client:visible /></b><span>Bundled fonts</span></div>
+          <div class="stat"><b><Counter value={4} client:visible /></b><span>Themes incl. AMOLED</span></div>
+          <div class="stat"><b>0</b><span>Ads or accounts</span></div>
+        </div>
+      </div>
+      <HeroPhones base={base} client:visible />
+    </div>
+  </section>
+
+  <div class="marquee" aria-label="Stores and features">
+    <div class="marquee-track">
+      <span>STEAM</span><span>EPIC GAMES STORE</span><span>GOG</span><span>FREE GIVEAWAYS</span><span>WISHLIST</span><span>AMOLED</span><span>15 FONTS</span><span>NO ACCOUNTS</span>
+      <span aria-hidden="true">STEAM</span><span aria-hidden="true">EPIC GAMES STORE</span><span aria-hidden="true">GOG</span><span aria-hidden="true">FREE GIVEAWAYS</span><span aria-hidden="true">WISHLIST</span><span aria-hidden="true">AMOLED</span><span aria-hidden="true">15 FONTS</span><span aria-hidden="true">NO ACCOUNTS</span>
+    </div>
+  </div>
+
+  <section class="section" id="features">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker">Why Discount Hunter</span>
+        <h2>Built for the hunt,<br />not the doom-scroll.</h2>
+        <p>Everything is one or two taps away: what dropped today, what goes free tomorrow, and whether that game is actually cheap in your region.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="card reveal">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></div>
+          <h3>Live three-store deals</h3>
+          <p>A day-by-day calendar from a week back to three weeks ahead, with giveaways, upcoming offers and mystery slots dotted in — over one combined feed.</p>
+        </article>
+        <article class="card reveal reveal-d1">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4 11 3H4v7l9.6 9.6a2 2 0 0 0 2.8 0l4.2-4.2a2 2 0 0 0 0-3z"/><circle cx="7.5" cy="7.5" r="1" fill="currentColor" stroke="none"/></svg></div>
+          <h3>Honest region prices</h3>
+          <p>Prices come from your chosen storefront region and are never converted or invented. If a store does not quote a price, the app says so plainly.</p>
+        </article>
+        <article class="card reveal reveal-d2">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="m10 9.5 5 2.5-5 2.5z" fill="currentColor" stroke="none"/></svg></div>
+          <h3>Rich game pages</h3>
+          <p>Side-by-side store prices, swipeable in-app trailers, a fullscreen screenshot viewer you can swipe through, and expandable PC requirements.</p>
+        </article>
+        <article class="card reveal">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6-4z"/></svg></div>
+          <h3>A wishlist that lasts</h3>
+          <p>Star any deal or search result. Saved games live on your device in Room storage and stay tracked even after an offer expires.</p>
+        </article>
+        <article class="card reveal reveal-d1">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/></svg></div>
+          <h3>Alerts while closed</h3>
+          <p>Optional background checks notify you about free games and wishlist sales even when the app is closed, with plain battery guidance if your phone interferes.</p>
+        </article>
+        <article class="card reveal reveal-d2">
+          <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-.8 2-1.7 0-.9-.7-1.3-.7-2.2 0-1 .8-1.6 1.9-1.6H17a4 4 0 0 0 4-4c0-4.4-4-8.5-9-8.5z"/><circle cx="7.5" cy="10.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="7.5" r="1.1" fill="currentColor" stroke="none"/><circle cx="16.5" cy="10.5" r="1.1" fill="currentColor" stroke="none"/></svg></div>
+          <h3>Make it unmistakably yours</h3>
+          <p>System, Light, Dark and true-black AMOLED themes, six accent presets plus a custom colour wheel, and 15 bundled fonts — including JetBrains Mono.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="themes" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker">Light, dark, AMOLED</span>
+        <h2>Easy on the eyes.<br />Easy on OLED.</h2>
+        <p>The same details page, at night. Dark balances slate surfaces for low light; AMOLED switches the background to true #000000 black.</p>
+      </div>
+      <div class="themes-grid">
+        <article class="theme-card dark reveal">
+          <div>
+            <h3>Dark theme</h3>
+            <p>Balanced slate surfaces for daytime clarity after dark — trailers, store prices and specs stay one swipe apart.</p>
+            <span class="tag">Dark</span>
+          </div>
+          <div class="phone"><span class="side-btn power"></span><span class="side-btn vol"></span><div class="phone-screen"><img src={base + "screenshots/game-details-dark.webp"} alt="Game details page in Dark theme with trailer and store prices" loading="lazy" /></div></div>
+        </article>
+        <article class="theme-card amoled reveal reveal-d1">
+          <div>
+            <h3>AMOLED theme</h3>
+            <p>True #000000 black background for OLED screens. Pixels that are off are off — kinder to eyes and batteries alike.</p>
+            <span class="tag">AMOLED</span>
+          </div>
+          <div class="phone"><span class="side-btn power"></span><span class="side-btn vol"></span><div class="phone-screen"><img src={base + "screenshots/game-details-amoled.webp"} alt="Game details page in AMOLED true-black theme" loading="lazy" /></div></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section showcase" id="screenshots" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker">Screenshots</span>
+        <h2>Real screens,<br />straight from 2.0.1.</h2>
+        <p>Captured from the signed release build on an emulator. Drag, swipe, or use the buttons — every screen is here.</p>
+      </div>
+      <Gallery base={base} client:visible />
+    </div>
+  </section>
+
+  <section class="section" id="privacy" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <span class="kicker">Private by design</span>
+        <h2>No account.<br />No tracking. No ads.</h2>
+        <p>Discount Hunter talks only to public storefront endpoints and the GitHub Releases API for updates. Your wishlist and settings never leave the device.</p>
+      </div>
+      <div class="themes-grid">
+        <div class="mock-card reveal" aria-hidden="true">
+          <div class="mock-art">SOME GAME<br />COMPLETE EDITION</div>
+          <div class="mock-body">
+            <div class="mock-title">Some Game — Complete Edition</div>
+            <div class="mock-row"><span class="mock-pill">Steam</span><span class="mock-price">Free</span><span class="mock-strike">$59.99</span></div>
+            <div class="mock-cal">
+              <span class="mock-day">Wed<b>17</b><span class="dots"><i></i></span></span>
+              <span class="mock-day today">Today<b>18</b><span class="dots"><i></i><i></i></span></span>
+              <span class="mock-day">Fri<b>19</b></span>
+              <span class="mock-day">Sat<b>20</b><span class="dots"><i></i></span></span>
+            </div>
+          </div>
+        </div>
+        <div style="display:grid;gap:14px;align-content:start">
+          <article class="card reveal" style="padding:20px 22px">
+            <h3>Public endpoints only</h3>
+            <p>Steam, Epic and GOG storefront data is fetched directly over HTTPS. No server in the middle, nothing to sign up for.</p>
+          </article>
+          <article class="card reveal reveal-d1" style="padding:20px 22px">
+            <h3>Data stays on-device</h3>
+            <p>Wishlist, settings and alert history live in local Room/DataStore storage. Cloud backup of that user data is disabled.</p>
+          </article>
+          <article class="card reveal reveal-d2" style="padding:20px 22px">
+            <h3>Links checked before opening</h3>
+            <p>Outbound store links are validated, and update downloads only ever come from the verified GitHub release host.</p>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="download" style="padding-top:0">
+    <div class="wrap">
+      <div class="download-card reveal">
+        <span class="kicker">Discount Hunter</span>
+        <h2>Get 2.0.1</h2>
+        <p>Download the signed APK from GitHub Releases. It installs over 2.0.0 without uninstalling and keeps your wishlist and settings — same package, same signing key.</p>
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href={releaseApk}>Download APK</a>
+          <a class="btn btn-ghost" href={repo} target="_blank" rel="noopener">GitHub repository</a>
+          <a class="btn btn-ghost" href={base + "docs/"}>Read the docs</a>
+        </div>
+        <p class="hero-note">Android 7.0 or newer · Apache 2.0 · If Android warns about unknown sources, allow your file manager to install apps — that is the only prompt.</p>
+      </div>
+    </div>
+  </section>
+</BaseLayout>
