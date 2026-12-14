@@ -49,3 +49,9 @@ captures/
 Thumbs.db
 *~
 *.swp
+
+# Local AndroidForge verification state
+.androidforge/
+.artifacts/
+
+conformance/

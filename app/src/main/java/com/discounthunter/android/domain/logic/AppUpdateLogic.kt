@@ -53,7 +53,7 @@ object AppUpdateLogic {
   const val GITHUB_LATEST_RELEASE_API_URL =
     "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/latest"
   const val GITHUB_RELEASES_LIST_API_URL =
-    "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases?per_page=1"
+    "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases?per_page=10"
 
   private data class ParsedSemVer(
     val core: List<Int>,

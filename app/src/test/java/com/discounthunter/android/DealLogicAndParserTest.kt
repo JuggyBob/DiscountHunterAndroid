@@ -298,7 +298,12 @@ class DealLogicAndParserTest {
       }
       """.trimIndent()
 
-    val res = epic.parseFreeGamesJson(json, StoreRegion.US, 1000L)
+    val res = epic.parseFreeGamesJson(
+      json,
+      StoreRegion.US,
+      1000L,
+      nowEpochMs = Instant.parse("2026-12-02T12:00:00.000Z").toEpochMilli(),
+    )
     assertTrue(res is StoreFetchResult.Success)
     val items = (res as StoreFetchResult.Success).data
     assertEquals(2, items.size)
@@ -829,6 +834,9 @@ class DealLogicAndParserTest {
     val requestedUrls = mutableListOf<String>()
     val requestedStarts = mutableListOf<Int>()
     var failSecondGraphQlPage = false
+    val activeStartIso = Instant.now().minusSeconds(86_400L).toString()
+    val activeEndIso = Instant.now().plusSeconds(86_400L * 7L).toString()
+    val paidEndIso = Instant.now().plusSeconds(86_400L * 9L).toString()
 
     val fakeNetwork =
       object : NetworkHelper(null) {
@@ -856,7 +864,7 @@ class DealLogicAndParserTest {
                             "productSlug": "active-freebie-one",
                             "offerType": "BASE_GAME",
                             "price": { "totalPrice": { "originalPrice": 1999, "discountPrice": 0, "currencyCode": "USD" } },
-                            "promotions": { "promotionalOffers": [ { "promotionalOffers": [ { "startDate": "2026-12-01T16:00:00.000Z", "endDate": "2026-12-08T16:00:00.000Z", "discountSetting": { "discountPercentage": 0 } } ] } ] }
+                            "promotions": { "promotionalOffers": [ { "promotionalOffers": [ { "startDate": "$activeStartIso", "endDate": "$activeEndIso", "discountSetting": { "discountPercentage": 0 } } ] } ] }
                           },
                           {
                             "title": "Active Freebie Two",
@@ -865,7 +873,7 @@ class DealLogicAndParserTest {
                             "productSlug": "active-freebie-two",
                             "offerType": "BASE_GAME",
                             "price": { "totalPrice": { "originalPrice": 2499, "discountPrice": 0, "currencyCode": "USD" } },
-                            "promotions": { "promotionalOffers": [ { "promotionalOffers": [ { "startDate": "2026-12-01T16:00:00.000Z", "endDate": "2026-12-08T16:00:00.000Z", "discountSetting": { "discountPercentage": 0 } } ] } ] }
+                            "promotions": { "promotionalOffers": [ { "promotionalOffers": [ { "startDate": "$activeStartIso", "endDate": "$activeEndIso", "discountSetting": { "discountPercentage": 0 } } ] } ] }
                           }
                         ]
                       }
@@ -914,7 +922,7 @@ class DealLogicAndParserTest {
                           "offerType": "BASE_GAME",
                           "price": {
                             "totalPrice": { "originalPrice": 2999, "discountPrice": 1499, "currencyCode": "USD" },
-                            "lineOffers": [ { "appliedRules": [ { "endDate": "2026-12-10T16:00:00.000Z", "discountSetting": { "discountPercentage": 50 } } ] } ]
+                            "lineOffers": [ { "appliedRules": [ { "endDate": "$paidEndIso", "discountSetting": { "discountPercentage": 50 } } ] } ]
                           }
                         },
                         {
@@ -1120,5 +1128,307 @@ class DealLogicAndParserTest {
     val emptyListResult = AppUpdateLogic.parseReleasesListPayload("[]", currentVersion = "1.0")
     assertTrue(emptyListResult is AppUpdateCheckResult.UpToDate)
     assertNotNull((emptyListResult as AppUpdateCheckResult.UpToDate).note)
+  }
+
+  @Test
+  fun `gog paginated discount and zero-price feeds retain multiple giveaways while excluding f2p`() = runBlocking {
+    val fakeNetwork =
+      object : NetworkHelper(null) {
+        override suspend fun getString(
+          store: StoreId,
+          url: String,
+          headers: Map<String, String>,
+        ): StoreFetchResult<String> {
+          if (store == StoreId.STEAM) return StoreFetchResult.Success("""{"specials":{"items":[]}}""")
+          if (store == StoreId.GOG) {
+            return when {
+              url.contains("order=desc:discount") && url.contains("page=1") ->
+                StoreFetchResult.Success(
+                  """
+                  {
+                    "pages": 2,
+                    "products": [
+                      {
+                        "id": 2001,
+                        "title": "GOG Giveaway Alpha",
+                        "slug": "gog_giveaway_alpha",
+                        "price": {
+                          "isDiscounted": true,
+                          "discountPercentage": 100,
+                          "finalMoney": { "amount": "0.00", "currency": "USD" },
+                          "baseMoney": { "amount": "19.99", "currency": "USD" }
+                        }
+                      }
+                    ]
+                  }
+                  """.trimIndent()
+                )
+              url.contains("order=desc:discount") && url.contains("page=2") ->
+                StoreFetchResult.Success(
+                  """
+                  {
+                    "pages": 2,
+                    "products": [
+                      {
+                        "id": 2002,
+                        "title": "GOG Deep Discount",
+                        "slug": "gog_deep_discount",
+                        "price": {
+                          "isDiscounted": true,
+                          "discountPercentage": 90,
+                          "finalMoney": { "amount": "1.99", "currency": "USD" },
+                          "baseMoney": { "amount": "19.99", "currency": "USD" }
+                        }
+                      }
+                    ]
+                  }
+                  """.trimIndent()
+                )
+              url.contains("price=between:0,0") && url.contains("page=1") ->
+                StoreFetchResult.Success(
+                  """
+                  {
+                    "pages": 1,
+                    "products": [
+                      {
+                        "id": 2003,
+                        "title": "GOG Flash Giveaway Beta",
+                        "slug": "gog_flash_giveaway_beta",
+                        "price": {
+                          "isDiscounted": false,
+                          "discountPercentage": 100,
+                          "finalMoney": { "amount": "0.00", "currency": "USD" },
+                          "baseMoney": { "amount": "14.99", "currency": "USD" }
+                        }
+                      },
+                      {
+                        "id": 2004,
+                        "title": "GOG Permanently Free Classic",
+                        "slug": "gog_perm_free",
+                        "price": {
+                          "isDiscounted": false,
+                          "discountPercentage": 0,
+                          "finalMoney": { "amount": "0.00", "currency": "USD" },
+                          "baseMoney": { "amount": "0.00", "currency": "USD" }
+                        }
+                      }
+                    ]
+                  }
+                  """.trimIndent()
+                )
+              url.contains("order=desc:bestselling") && url.contains("page=1") ->
+                StoreFetchResult.Success(
+                  """
+                  {
+                    "pages": 1,
+                    "products": [
+                      {
+                        "id": 2005,
+                        "title": "GOG Top Bestseller Deal",
+                        "slug": "gog_top_bestseller",
+                        "price": {
+                          "isDiscounted": true,
+                          "discountPercentage": 50,
+                          "finalMoney": { "amount": "14.99", "currency": "USD" },
+                          "baseMoney": { "amount": "29.99", "currency": "USD" }
+                        }
+                      }
+                    ]
+                  }
+                  """.trimIndent()
+                )
+              else -> StoreFetchResult.Success("""{"pages":1,"products":[]}""")
+            }
+          }
+          return StoreFetchResult.Error(store, "Unexpected GET")
+        }
+
+        override suspend fun postJson(
+          store: StoreId,
+          url: String,
+          jsonBody: String,
+          headers: Map<String, String>,
+        ): StoreFetchResult<String> {
+          return StoreFetchResult.Success("""{"data":{"Catalog":{"searchStore":{"elements":[]}}}}""")
+        }
+      }
+
+    val cacheDao =
+      object : StoreCacheDao {
+        private val map = mutableMapOf<String, CachedStoreSnapshotEntity>()
+        override suspend fun getSnapshot(cacheKey: String) = map[cacheKey]
+        override suspend fun getAllSnapshots() = map.values.toList()
+        override suspend fun upsertSnapshot(snapshot: CachedStoreSnapshotEntity) {
+          map[snapshot.cacheKey] = snapshot
+        }
+        override suspend fun clearAll() {
+          map.clear()
+        }
+      }
+
+    val repo =
+      DealsRepository(
+        steamDataSource = SteamDataSource(fakeNetwork),
+        epicDataSource = EpicDataSource(fakeNetwork),
+        gogDataSource = GogDataSource(fakeNetwork),
+        storeCacheDao = cacheDao,
+        networkHelper = fakeNetwork,
+      )
+
+    val snapshot = repo.fetchAllDeals(StoreRegion.US, useSampleMode = false, emptyMap(), emptyMap())
+    val gogDeals =
+      snapshot.deals.filter { it.storeOffers[StoreId.GOG] is StoreOfferState.Available }
+    val titles = gogDeals.map { it.canonicalTitle }.toSet()
+
+    assertEquals(
+      setOf("GOG Giveaway Alpha", "GOG Deep Discount", "GOG Flash Giveaway Beta", "GOG Top Bestseller Deal"),
+      titles,
+    )
+    assertFalse("Permanently free GOG game must remain excluded from Deals", titles.contains("GOG Permanently Free Classic"))
+    assertEquals(2, gogDeals.count { it.isFreeOffer })
+    assertTrue(snapshot.storeStatuses[StoreId.GOG] is StoreSyncStatus.Loaded)
+  }
+
+  @Test
+  fun `steam expanded featured and search specials retain 100 percent giveaways while excluding f2p`() = runBlocking {
+    val fakeNetwork =
+      object : NetworkHelper(null) {
+        override suspend fun getString(
+          store: StoreId,
+          url: String,
+          headers: Map<String, String>,
+        ): StoreFetchResult<String> {
+          if (store != StoreId.STEAM) return StoreFetchResult.Success("""{"products":[]}""")
+          return when {
+            url.contains("/api/featuredcategories") ->
+              StoreFetchResult.Success(
+                """
+                {
+                  "specials": {
+                    "items": [
+                      { "id": 1001, "name": "Steam Carousel Deal", "discounted": true, "discount_percent": 60, "final_price": 799, "original_price": 1999, "currency": "USD" }
+                    ]
+                  }
+                }
+                """.trimIndent()
+              )
+            url.contains("/api/featured/") ->
+              StoreFetchResult.Success(
+                """
+                {
+                  "large_capsules": [
+                    { "id": 1002, "name": "Steam Capsule Giveaway", "discounted": true, "discount_percent": 100, "final_price": 0, "original_price": 1499, "currency": "USD" }
+                  ]
+                }
+                """.trimIndent()
+              )
+            url.contains("/search/results/") && url.contains("maxprice=free") ->
+              StoreFetchResult.Success(
+                """
+                {
+                  "success": 1,
+                  "pagesize": 50,
+                  "total_count": 2,
+                  "results_html": "<a href=\"https://store.steampowered.com/app/1003/Hidden_Free_Game/\" class=\"search_result_row\" data-ds-appid=\"1003\"><span class=\"title\">Hidden Free Game</span><div class=\"discount_block search_discount_block\" data-price-final=\"0\" data-discount=\"100\"><div class=\"discount_pct\">-100%</div><div class=\"discount_original_price\">$9.99</div><div class=\"discount_final_price\">Free</div></div></a><a href=\"https://store.steampowered.com/app/1004/Always_Free_F2P/\" class=\"search_result_row\" data-ds-appid=\"1004\"><span class=\"title\">Always Free F2P</span><div class=\"search_price_block\" data-price-final=\"0\"><div class=\"discount_final_price\">Free to Play</div></div></a>"
+                }
+                """.trimIndent()
+              )
+            url.contains("/search/results/") && url.contains("start=0") ->
+              StoreFetchResult.Success(
+                """
+                {
+                  "success": 1,
+                  "pagesize": 50,
+                  "total_count": 1,
+                  "results_html": "<a href=\"https://store.steampowered.com/app/1005/Non_Featured_Sale/\" class=\"search_result_row\" data-ds-appid=\"1005\"><span class=\"title\">Non Featured Sale</span><div class=\"discount_block search_discount_block\" data-price-final=\"499\" data-discount=\"75\"><div class=\"discount_pct\">-75%</div><div class=\"discount_original_price\">$19.99</div><div class=\"discount_final_price\">$4.99</div></div></a>"
+                }
+                """.trimIndent()
+              )
+            else -> StoreFetchResult.Success("""{"success":1,"pagesize":50,"total_count":1,"results_html":""}""")
+          }
+        }
+      }
+
+    val steam = SteamDataSource(fakeNetwork)
+    val outcome = steam.fetchFeaturedDealsWithDiagnostics(StoreRegion.US)
+    val offers = (outcome.result as StoreFetchResult.Success).data
+    val titles = offers.map { it.title }.toSet()
+
+    assertEquals(
+      setOf("Steam Carousel Deal", "Steam Capsule Giveaway", "Hidden Free Game", "Non Featured Sale"),
+      titles,
+    )
+    assertFalse("Permanently F2P title must not be parsed as giveaway", titles.contains("Always Free F2P"))
+
+    val hiddenFree = offers.first { it.storeItemId == "1003" }
+    assertTrue(hiddenFree.price?.isTemporaryFreePromotion == true)
+    assertEquals(OfferFreeType.TEMPORARY_GIVEAWAY, hiddenFree.price?.freeType)
+    assertEquals("$9.99", hiddenFree.price?.formattedOriginal)
+  }
+
+  @Test
+  fun `steam retains paid discounted games containing trial or prologue in title while dropping zero-price demos`() = runBlocking {
+    val fakeNetwork =
+      object : NetworkHelper(null) {
+        override suspend fun getString(
+          store: StoreId,
+          url: String,
+          headers: Map<String, String>,
+        ): StoreFetchResult<String> {
+          if (store != StoreId.STEAM) return StoreFetchResult.Success("""{"products":[]}""")
+          return when {
+            url.contains("/api/featuredcategories") ->
+              StoreFetchResult.Success(
+                """
+                {
+                  "specials": {
+                    "items": [
+                      { "id": 3001, "name": "Phantom: Prologue", "discounted": true, "discount_percent": 50, "final_price": 799, "original_price": 1599, "currency": "USD" },
+                      { "id": 3002, "name": "Phantom: Demo", "discounted": true, "discount_percent": 100, "final_price": 0, "original_price": 999, "currency": "USD" }
+                    ]
+                  }
+                }
+                """.trimIndent()
+              )
+            url.contains("/search/results/") && url.contains("start=0") && !url.contains("maxprice=free") ->
+              StoreFetchResult.Success(
+                """
+                {
+                  "success": 1,
+                  "pagesize": 50,
+                  "total_count": 2,
+                  "results_html": "<a href=\"https://store.steampowered.com/app/3003/Trials_of_Odin/\" class=\"search_result_row\" data-ds-appid=\"3003\"><span class=\"title\">Trial of Steel</span><div class=\"discount_block search_discount_block\" data-price-final=\"499\" data-discount=\"50\"><div class=\"discount_pct\">-50%</div><div class=\"discount_original_price\">$9.99</div><div class=\"discount_final_price\">$4.99</div></div></a><a href=\"https://store.steampowered.com/app/3004/Free_Demo/\" class=\"search_result_row\" data-ds-appid=\"3004\"><span class=\"title\">Free Trial Demo</span><div class=\"discount_block search_discount_block\" data-price-final=\"0\" data-discount=\"100\"><div class=\"discount_pct\">-100%</div><div class=\"discount_original_price\">$9.99</div><div class=\"discount_final_price\">Free</div></div></a>"
+                }
+                """.trimIndent()
+              )
+            else -> StoreFetchResult.Success("""{"success":1,"pagesize":50,"total_count":0,"results_html":""}""")
+          }
+        }
+      }
+
+    val steam = SteamDataSource(fakeNetwork)
+    val offers = (steam.fetchFeaturedDealsWithDiagnostics(StoreRegion.US).result as StoreFetchResult.Success).data
+    val titles = offers.map { it.title }.toSet()
+
+    assertTrue(titles.contains("Phantom: Prologue"))
+    assertTrue(titles.contains("Trial of Steel"))
+    assertFalse(titles.contains("Phantom: Demo"))
+    assertFalse(titles.contains("Free Trial Demo"))
+  }
+
+  @Test
+  fun `releases fallback parser skips draft and prerelease entries to find stable update`() {
+    val json =
+      """
+      [
+        { "tag_name": "v2.0.0-rc1", "draft": false, "prerelease": true, "html_url": "https://github.com/JuggyBob/DiscountHunterAndroid/releases/tag/v2.0.0-rc1" },
+        { "tag_name": "v1.9.0", "draft": true, "prerelease": false, "html_url": "https://github.com/JuggyBob/DiscountHunterAndroid/releases/tag/v1.9.0" },
+        { "tag_name": "v1.5.0", "name": "Discount Hunter v1.5.0", "draft": false, "prerelease": false, "body": "- Stable build", "html_url": "https://github.com/JuggyBob/DiscountHunterAndroid/releases/tag/v1.5.0" }
+      ]
+      """.trimIndent()
+
+    val res = AppUpdateLogic.parseReleasesListPayload(json, currentVersion = "1.0")
+    assertTrue(res is AppUpdateCheckResult.UpdateAvailable)
+    assertEquals("v1.5.0", (res as AppUpdateCheckResult.UpdateAvailable).release.tagName)
   }
 }

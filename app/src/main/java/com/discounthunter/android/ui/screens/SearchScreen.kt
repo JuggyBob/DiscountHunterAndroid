@@ -93,7 +93,7 @@ fun SearchScreen(
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Text(

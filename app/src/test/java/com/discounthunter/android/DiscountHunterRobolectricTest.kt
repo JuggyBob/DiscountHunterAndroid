@@ -86,6 +86,15 @@ class DiscountHunterRobolectricTest {
     assertTrue(wishlistRepo.wishlistEntitiesFlow.first().isEmpty())
 
     wishlistRepo.restoreAll(backup)
-    assertEquals(1, wishlistRepo.wishlistEntitiesFlow.first().size)
+    val restoredEntities = wishlistRepo.wishlistEntitiesFlow.first()
+    assertEquals(1, restoredEntities.size)
+
+    // Mapping cached entity without live network deals must preserve discount badge & original price
+    val offlineMapped = wishlistRepo.mapEntitiesToDeals(restoredEntities, emptyMap())
+    assertEquals(1, offlineMapped.size)
+    val cachedPrice = offlineMapped[0].bestAvailableOffer?.price
+    assertTrue(cachedPrice?.isDiscounted == true)
+    assertEquals(60, cachedPrice?.discountPercent)
+    assertEquals("$24.99", cachedPrice?.formattedOriginal)
   }
 }

@@ -1,13 +1,13 @@
-<div align="center">
-
 # Discount Hunter
 
-[![Version](https://img.shields.io/badge/version-2.0.0-2ea44f?style=flat)](https://github.com/JuggyBob/DiscountHunterAndroid/releases/tag/v2.0.0)
-[![Unit tests](https://img.shields.io/badge/unit%20tests-27%20passed-2ea44f?style=flat)](https://github.com/JuggyBob/DiscountHunterAndroid/actions/workflows/ci.yml)
+<div align="center">
+
+[![Version](https://img.shields.io/badge/version-2.0.1-2ea44f?style=flat)](https://github.com/JuggyBob/DiscountHunterAndroid/releases/tag/v2.0.1)
+[![Unit tests](https://img.shields.io/badge/unit%20tests-31%20passed-2ea44f?style=flat)](https://github.com/JuggyBob/DiscountHunterAndroid/actions/workflows/ci.yml)
 [![Minimum Android](https://img.shields.io/badge/Android-7.0%2B%20%28API%2024%29-2ea44f?style=flat)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-Apache--2.0-2ea44f?style=flat)](LICENSE)
 
-[![Download APK v2.0.0](https://img.shields.io/badge/Download-APK%20v2.0.0-2ea44f?style=flat&logo=android&logoColor=white)](https://github.com/JuggyBob/DiscountHunterAndroid/releases/latest/download/discount-hunter-2.0.0.apk)
+[![Download APK v2.0.1](https://img.shields.io/badge/Download-APK%20v2.0.1-2ea44f?style=flat&logo=android&logoColor=white)](https://github.com/JuggyBob/DiscountHunterAndroid/releases/latest/download/discount-hunter-2.0.1.apk)
 [![Star on GitHub](https://img.shields.io/badge/Star-GitHub-181717?style=flat&logo=github)](https://github.com/JuggyBob/DiscountHunterAndroid)
 
 </div>
@@ -18,19 +18,20 @@ An Android app built with Kotlin and Jetpack Compose for discovering, comparing,
 
 ## Screenshots
 
-Screenshots captured from the v2.0.0 signed release build on an emulator.
+Screenshots from the 2.0.1 release build, captured on the Android 16 emulator (1080x2400).
 
 | Deals | Wishlist |
 | :---: | :---: |
-| ![Deals](docs/screenshots/deals.png)<br/>Multi-store feed, date calendar strip, store chips, sort menu, and in-feed search | ![Wishlist](docs/screenshots/wishlist.png)<br/>Saved games persisted locally via Room with cross-store pricing and bulk undoable clear |
+| ![Deals feed](docs/screenshots/deals.png)<br/>Multi-store feed (1,131 deals), date calendar strip, store chips, sort menu, and in-feed search | ![Wishlist](docs/screenshots/wishlist.png)<br/>Saved games persisted locally via Room with cross-store pricing and bulk undoable clear |
 
 | Search | Game Details |
 | :---: | :---: |
-| ![Search](docs/screenshots/search.png)<br/>Progressive live cross-store search ranked by relevance with wishlisted deals pinned | ![Game Details](docs/screenshots/game-details.png)<br/>Price comparison table, swipeable ExoPlayer trailers, screenshots, description, and PC specs |
+| ![Search](docs/screenshots/search.png)<br/>Progressive live cross-store search ranked by relevance with wishlisted deals pinned | ![Game details](docs/screenshots/game-details.png)<br/>Price comparison table, swipeable ExoPlayer trailers, screenshots, description, and PC specs |
 
 | Appearance | Settings |
 | :---: | :---: |
-| ![Appearance](docs/screenshots/appearance.png)<br/>System, Light, Dark, and AMOLED themes, 6 accent presets + color wheel, and 15 bundled fonts | ![Settings](docs/screenshots/settings.png)<br/>Storefront region selector, deal notifications, Sample Preview Mode, Diagnostics, and About |
+| ![Appearance](docs/screenshots/appearance.png)<br/>System, Light, Dark, and AMOLED themes, 6 accent presets + color wheel, and 15 bundled fonts | ![Settings](docs/screenshots/settings.png)<br/>Settings sections for appearance, user preferences, diagnostics, about, and support |
+| ![Game details in Dark mode](docs/screenshots/game-details-dark.png)<br/>Game details in Dark theme | ![Game details in AMOLED mode](docs/screenshots/game-details-amoled.png)<br/>Game details in AMOLED (true-black) theme |
 
 ---
 
@@ -64,7 +65,7 @@ Screenshots captured from the v2.0.0 signed release build on an emulator.
 
 ## Stores, Data Sources & Limitations
 
-Discount Hunter queries **unauthenticated, publicly accessible storefront endpoints** directly from the Android client over HTTPS (`User-Agent: DiscountHunter-Android/2.0.0`):
+Discount Hunter queries **unauthenticated, publicly accessible storefront endpoints** directly from the Android client over HTTPS (`User-Agent: DiscountHunter-Android/2.0.1`):
 
 | Store | Public Endpoints Used | Notes & Limitations |
 | :--- | :--- | :--- |
@@ -81,10 +82,10 @@ Discount Hunter queries **unauthenticated, publicly accessible storefront endpoi
 
 ## Tech Stack & Requirements
 
-- **Application ID**: `com.discounthunter.android`
+- **Application ID**: `com.discounterhunter.android`
 - **Minimum SDK**: Android 7.0 (`minSdk = 24`)
 - **Compile / Target SDK**: `compileSdk = 36.1`, `targetSdk = 36`
-- **Current Version**: `2.0.0` (`versionCode = 12`)
+- **Current Version**: `2.0.1` (`versionCode = 13`)
 - **Build Toolchain**: Gradle `9.3.1`, Android Gradle Plugin `9.1.1`, Kotlin `2.4.21`, JDK `17`+ (Java `11` bytecode target with core library desugaring via `desugar_jdk_libs`)
 - **Core Libraries**: Jetpack Compose (BOM `2025.10.00`) & Material 3, Navigation Compose (`kotlinx.serialization` routes), Room + KSP, DataStore Preferences, WorkManager, Retrofit + OkHttp + Moshi, Coil Compose, AndroidX Media3 ExoPlayer (`media3-exoplayer`, `media3-exoplayer-hls`, `media3-ui`), JUnit 4 + Robolectric + Coroutines Test.
 
@@ -135,7 +136,7 @@ keytool -genkeypair -v \
 
 Debug APK output is written to `app/build/outputs/apk/debug/`.
 
-> **Upgrading from v1.2.0:** The Android `applicationId` remains `com.discounthunter.android`, so this installs as an update rather than a second app. However, v2.0 is a complete rewrite: v1.x kept the wishlist and settings in DataStore, while v2 uses a new Room schema and different preference keys. **Existing wishlists, alert history and most settings do not migrate automatically** — treat this as a fresh start and export anything you need from v1.x before updating.
+> **Upgrading from earlier pre-release builds:** Because the Android `applicationId` was set to `com.discounterhunter.android` and local Room/DataStore files were renamed (`discount_hunter_local.db`, `discount_hunter_settings`), any prior prototype installed under a different application ID will install separately and will not automatically migrate local wishlists or settings.
 
 ---
 

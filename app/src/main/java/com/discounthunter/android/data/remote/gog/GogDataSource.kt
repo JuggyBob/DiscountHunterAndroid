@@ -39,9 +39,16 @@ data class GogProductDetailsPayload(
   val platforms: SourcedValue<List<String>>?,
 )
 
+data class GogBatchOutcome(
+  val result: StoreFetchResult<List<GogCatalogItem>>,
+  val pagesFetched: Int = 0,
+  val reportedTotal: Int? = null,
+  val partialFailureReason: String? = null,
+)
+
 /**
  * Integrates with GOG's public Catalog & Product APIs:
- * - https://catalog.gog.com/v1/catalog
+ * - https://catalog.gog.com/v1/catalog (paginated across discount-sorted, zero-price, and bestselling feeds)
  * - https://api.gog.com/products/{id}?expand=description,screenshots,videos
  */
 class GogDataSource(private val network: NetworkHelper) {
@@ -50,14 +57,132 @@ class GogDataSource(private val network: NetworkHelper) {
     Regex("""\b(demo|prologue|playtest|trial(?:\s+version)?)\b""", RegexOption.IGNORE_CASE)
 
   suspend fun fetchDeals(region: StoreRegion): StoreFetchResult<List<GogCatalogItem>> {
-    val dealsUrl =
-      "https://catalog.gog.com/v1/catalog?limit=40&page=1&countryCode=${region.countryCode}&currencyCode=${region.currencyCode}&locale=${region.gogLocale}&order=desc:bestselling&discounted=true&productType=in:game,pack"
-    return when (val res = network.getString(StoreId.GOG, dealsUrl)) {
-      is StoreFetchResult.Success -> parseCatalogResponse(res.data, region, res.fetchedAtEpochMs)
-      is StoreFetchResult.RateLimited -> res
-      is StoreFetchResult.Offline -> res
-      is StoreFetchResult.Error -> res
+    return fetchDealsWithDiagnostics(region).result
+  }
+
+  /**
+   * Queries GOG's public catalog across three complementary views so neither 100%-off giveaways
+   * nor deep discounts ranked past bestseller #40 are dropped:
+   * 1. Discount-sorted (`order=desc:discount&discounted=eq:true`) — puts all 100%-off giveaways first.
+   * 2. Zero-price (`price=between:0,0`) — catches any temporary $0.00 giveaway omitted by discount sort,
+   *    while parseGogPrice strictly marks base==0 non-discounted entries as PERMANENTLY_FREE_OR_F2P.
+   * 3. Bestselling discounted (`order=desc:bestselling&discounted=eq:true`) across multiple pages.
+   */
+  suspend fun fetchDealsWithDiagnostics(region: StoreRegion): GogBatchOutcome {
+    val mergedById = linkedMapOf<String, GogCatalogItem>()
+    val failureNotes = mutableListOf<String>()
+    var firstFailure: StoreFetchResult<List<GogCatalogItem>>? = null
+    var pagesFetched = 0
+    var reportedTotal: Int? = null
+    var latestFetchMs = 0L
+    var anyFeedSucceeded = false
+
+    val feedSpecs =
+      listOf(
+        FeedSpec(
+          name = "discount-sorted deals",
+          maxPages = MAX_DISCOUNT_PAGES,
+          urlForPage = { page ->
+            "https://catalog.gog.com/v1/catalog?limit=$CATALOG_PAGE_SIZE&page=$page" +
+              "&countryCode=${region.countryCode}&currencyCode=${region.currencyCode}" +
+              "&locale=${region.gogLocale}&order=desc:discount&discounted=eq:true&productType=in:game,pack"
+          },
+        ),
+        FeedSpec(
+          name = "zero-price giveaway check",
+          maxPages = MAX_FREE_PAGES,
+          urlForPage = { page ->
+            "https://catalog.gog.com/v1/catalog?limit=$CATALOG_PAGE_SIZE&page=$page" +
+              "&countryCode=${region.countryCode}&currencyCode=${region.currencyCode}" +
+              "&locale=${region.gogLocale}&price=between:0,0&productType=in:game,pack"
+          },
+        ),
+        FeedSpec(
+          name = "bestselling deals",
+          maxPages = MAX_BESTSELLING_PAGES,
+          urlForPage = { page ->
+            "https://catalog.gog.com/v1/catalog?limit=$CATALOG_PAGE_SIZE&page=$page" +
+              "&countryCode=${region.countryCode}&currencyCode=${region.currencyCode}" +
+              "&locale=${region.gogLocale}&order=desc:bestselling&discounted=eq:true&productType=in:game,pack"
+          },
+        ),
+      )
+
+    for (spec in feedSpecs) {
+      var page = 1
+      while (page <= spec.maxPages) {
+        val url = spec.urlForPage(page)
+        when (val res = network.getString(StoreId.GOG, url)) {
+          is StoreFetchResult.Success -> {
+            val pageOutcome = parseCatalogPage(res.data, region, res.fetchedAtEpochMs)
+            if (pageOutcome.errorMessage != null) {
+              if (firstFailure == null) {
+                firstFailure = StoreFetchResult.Error(StoreId.GOG, pageOutcome.errorMessage)
+              }
+              failureNotes += "${spec.name} page $page parse error: ${pageOutcome.errorMessage}"
+              break
+            }
+            anyFeedSucceeded = true
+            pagesFetched++
+            latestFetchMs = maxOf(latestFetchMs, res.fetchedAtEpochMs)
+            if (spec.name == "bestselling deals" && pageOutcome.totalResults != null) {
+              reportedTotal = pageOutcome.totalResults
+            }
+
+            for (item in pageOutcome.items) {
+              val id = item.offer.storeItemId
+              val existing = mergedById[id]
+              if (existing == null || isBetterGogItem(item, existing)) {
+                mergedById[id] = item
+              }
+            }
+
+            if (pageOutcome.rawCount == 0 || page >= pageOutcome.totalPages) {
+              break
+            }
+            page++
+          }
+          is StoreFetchResult.RateLimited -> {
+            if (firstFailure == null) firstFailure = res
+            failureNotes += "${spec.name} page $page rate-limited: ${res.message}"
+            break
+          }
+          is StoreFetchResult.Offline -> {
+            if (firstFailure == null) firstFailure = res
+            failureNotes += "${spec.name} page $page offline: ${res.message}"
+            break
+          }
+          is StoreFetchResult.Error -> {
+            if (firstFailure == null) firstFailure = res
+            failureNotes += "${spec.name} page $page failed: ${res.message}"
+            break
+          }
+        }
+      }
     }
+
+    if (!anyFeedSucceeded) {
+      val failure =
+        firstFailure
+          ?: StoreFetchResult.Error(StoreId.GOG, "GOG catalog returned no readable pages")
+      return GogBatchOutcome(result = failure, pagesFetched = pagesFetched)
+    }
+
+    val partialReason =
+      failureNotes.firstOrNull()?.let { note ->
+        "Loaded ${mergedById.size} GOG entries across $pagesFetched page(s); $note"
+      }
+
+    return GogBatchOutcome(
+      result =
+        StoreFetchResult.Success(
+          data = mergedById.values.toList(),
+          fetchedAtEpochMs = latestFetchMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+        ),
+      pagesFetched = pagesFetched,
+      reportedTotal = reportedTotal,
+      partialFailureReason = partialReason,
+    )
   }
 
   suspend fun searchGames(query: String, region: StoreRegion): StoreFetchResult<List<GogCatalogItem>> {
@@ -91,9 +216,37 @@ class GogDataSource(private val network: NetworkHelper) {
     region: StoreRegion,
     fetchedAtMs: Long,
   ): StoreFetchResult<List<GogCatalogItem>> {
+    val parsed = parseCatalogPage(json, region, fetchedAtMs)
+    return if (parsed.errorMessage != null) {
+      StoreFetchResult.Error(StoreId.GOG, parsed.errorMessage)
+    } else {
+      StoreFetchResult.Success(parsed.items, fetchedAtMs)
+    }
+  }
+
+  private data class ParsedCatalogPage(
+    val items: List<GogCatalogItem>,
+    val rawCount: Int,
+    val totalPages: Int,
+    val totalResults: Int?,
+    val errorMessage: String? = null,
+  )
+
+  private fun parseCatalogPage(
+    json: String,
+    region: StoreRegion,
+    fetchedAtMs: Long,
+  ): ParsedCatalogPage {
     return try {
       val root = JSONObject(json)
       val products = root.optJSONArray("products") ?: JSONArray()
+      val totalPages = root.optInt("pages", 1).coerceAtLeast(1)
+      val totalResults =
+        when {
+          root.has("productCount") -> root.optInt("productCount").takeIf { it >= 0 }
+          root.has("totalResults") -> root.optInt("totalResults").takeIf { it >= 0 }
+          else -> null
+        }
       val items = mutableListOf<GogCatalogItem>()
 
       for (i in 0 until products.length()) {
@@ -172,9 +325,20 @@ class GogDataSource(private val network: NetworkHelper) {
             platforms = osList,
           )
       }
-      StoreFetchResult.Success(items, fetchedAtMs)
+      ParsedCatalogPage(
+        items = items,
+        rawCount = products.length(),
+        totalPages = totalPages,
+        totalResults = totalResults,
+      )
     } catch (e: Exception) {
-      StoreFetchResult.Error(StoreId.GOG, "Failed to parse GOG catalog: ${e.localizedMessage}")
+      ParsedCatalogPage(
+        items = emptyList(),
+        rawCount = 0,
+        totalPages = 1,
+        totalResults = null,
+        errorMessage = "Failed to parse GOG catalog: ${e.localizedMessage}",
+      )
     }
   }
 
@@ -336,9 +500,15 @@ class GogDataSource(private val network: NetworkHelper) {
     val isDiscounted = priceObj.optBoolean("isDiscounted", false)
     val discountPct = priceObj.optInt("discountPercentage", 0)
     val isZero = finalMinor == 0L
+    val hasPositiveBase = (baseMinor ?: 0L) > 0L
 
-    // Only a genuine 100%-off sale from a positive base price is a temporary giveaway
-    val isTempGiveaway = isZero && !isDemo && isDiscounted && (baseMinor ?: 0L) > 0L
+    // Only a genuine 100%-off sale from a positive base price (or an explicit 100% discount flag)
+    // is treated as a temporary giveaway; permanently free F2P titles remain excluded.
+    val isTempGiveaway =
+      isZero &&
+        !isDemo &&
+        (hasPositiveBase || (isDiscounted && discountPct >= 100))
+
     val freeType =
       when {
         isDemo && isZero -> OfferFreeType.DEMO_OR_TRIAL
@@ -355,6 +525,16 @@ class GogDataSource(private val network: NetworkHelper) {
         OfferFreeType.NONE -> PriceComparator.formatCurrency(finalMinor, currency)
       }
 
+    val computedDiscountPct =
+      when {
+        isTempGiveaway -> 100
+        discountPct > 0 && (isDiscounted || (baseMinor != null && baseMinor > finalMinor)) ->
+          discountPct
+        baseMinor != null && baseMinor > finalMinor && baseMinor > 0L ->
+          (((baseMinor - finalMinor) * 100L) / baseMinor).toInt().coerceIn(1, 99)
+        else -> 0
+      }
+
     return PriceInfo(
       amountMinorUnits = finalMinor,
       originalAmountMinorUnits = baseMinor?.takeIf { it > finalMinor },
@@ -364,12 +544,7 @@ class GogDataSource(private val network: NetworkHelper) {
         baseMinor?.takeIf { it > finalMinor }?.let {
           PriceComparator.formatCurrency(it, currency)
         },
-      discountPercent =
-        when {
-          isTempGiveaway -> 100
-          isDiscounted && discountPct > 0 -> discountPct
-          else -> 0
-        },
+      discountPercent = computedDiscountPct,
       isConfirmedFree = isTempGiveaway,
       regionCode = region.countryCode,
       freeType = freeType,
@@ -377,7 +552,15 @@ class GogDataSource(private val network: NetworkHelper) {
   }
 
   private fun parseAmountToMinor(raw: String, currency: String): Long? {
-    val clean = raw.replace(Regex("""[^0-9.]"""), "")
+    val trimmed = raw.trim()
+    if (trimmed.equals("free", ignoreCase = true)) return 0L
+    val normalized =
+      if (trimmed.contains(',') && !trimmed.contains('.')) {
+        trimmed.replace(',', '.')
+      } else {
+        trimmed
+      }
+    val clean = normalized.replace(Regex("""[^0-9.]"""), "")
     if (clean.isEmpty()) return null
     return runCatching {
       val dec = BigDecimal(clean)
@@ -387,6 +570,26 @@ class GogDataSource(private val network: NetworkHelper) {
         dec.multiply(BigDecimal(100)).toLong()
       }
     }.getOrNull()
+  }
+
+  private fun isBetterGogItem(candidate: GogCatalogItem, existing: GogCatalogItem): Boolean {
+    val cTempFree = candidate.offer.price?.isTemporaryFreePromotion == true
+    val eTempFree = existing.offer.price?.isTemporaryFreePromotion == true
+    if (cTempFree != eTempFree) return cTempFree
+
+    val cPrice = candidate.offer.price
+    val ePrice = existing.offer.price
+    if (cPrice != null && ePrice == null) return true
+    if (cPrice == null && ePrice != null) return false
+    if (cPrice != null && ePrice != null) {
+      if (cPrice.discountPercent != ePrice.discountPercent) {
+        return cPrice.discountPercent > ePrice.discountPercent
+      }
+      if (cPrice.amountMinorUnits != ePrice.amountMinorUnits) {
+        return cPrice.amountMinorUnits < ePrice.amountMinorUnits
+      }
+    }
+    return false
   }
 
   private fun formatGogImageUrl(raw: String?, formatter: String): String? {
@@ -413,5 +616,18 @@ class GogDataSource(private val network: NetworkHelper) {
         if (value.isNotEmpty()) add(value)
       }
     }.takeIf { it.isNotEmpty() }
+  }
+
+  private data class FeedSpec(
+    val name: String,
+    val maxPages: Int,
+    val urlForPage: (Int) -> String,
+  )
+
+  companion object {
+    const val CATALOG_PAGE_SIZE = 48
+    const val MAX_DISCOUNT_PAGES = 4
+    const val MAX_FREE_PAGES = 3
+    const val MAX_BESTSELLING_PAGES = 4
   }
 }

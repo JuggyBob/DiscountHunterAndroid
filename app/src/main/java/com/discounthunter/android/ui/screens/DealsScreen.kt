@@ -131,7 +131,7 @@ fun DealsScreen(
       state = gridState,
       columns = GridCells.Fixed(if (useTwoColumns) 2 else 1),
       modifier = Modifier.fillMaxSize().testTag("deals_list"),
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

@@ -214,14 +214,15 @@ class DealsRepository(
     val steamDeferred = async { fetchSteamWithCache(region) }
     val epicFreeDeferred = async { epicDataSource.fetchFreeGamesPromotionsWithDiagnostics(region) }
     val epicDealsDeferred = async { epicDataSource.fetchCatalogDealsWithDiagnostics(region) }
-    val gogDealsDeferred = async { gogDataSource.fetchDeals(region) }
+    val gogDealsDeferred = async { gogDataSource.fetchDealsWithDiagnostics(region) }
 
     val steamRes = steamDeferred.await()
     val epicFreeOutcome = epicFreeDeferred.await()
     val epicCatalogOutcome = epicDealsDeferred.await()
     val epicFreeRes = epicFreeOutcome.result
     val epicCatalogRes = epicCatalogOutcome.result
-    val gogDealsRes = gogDealsDeferred.await()
+    val gogOutcome = gogDealsDeferred.await()
+    val gogDealsRes = gogOutcome.result
 
     val allOffers = mutableListOf<StoreOffer>()
     val storeStatuses = mutableMapOf<StoreId, StoreSyncStatus>()
@@ -232,8 +233,17 @@ class DealsRepository(
       is CachedOrLive.Live -> {
         allOffers += steamRes.offers
         storeStatuses[StoreId.STEAM] =
-          StoreSyncStatus.Loaded(steamRes.offers.size, steamRes.fetchedAtEpochMs)
-        recordEvent(StoreId.STEAM, "Deals fetch", true, "${steamRes.offers.size} offers loaded")
+          if (steamRes.partialReason == null) {
+            StoreSyncStatus.Loaded(steamRes.offers.size, steamRes.fetchedAtEpochMs)
+          } else {
+            StoreSyncStatus.Partial(steamRes.offers.size, steamRes.fetchedAtEpochMs, steamRes.partialReason)
+          }
+        recordEvent(
+          StoreId.STEAM,
+          "Deals fetch",
+          steamRes.partialReason == null,
+          steamRes.partialReason ?: "${steamRes.offers.size} offers loaded",
+        )
       }
       is CachedOrLive.Stale -> {
         allOffers += steamRes.offers.map { it.copy() }
@@ -367,7 +377,8 @@ class DealsRepository(
       }
     }
 
-    // 3. GOG (discounted catalog deals; never mix in permanently free price=0,0 catalog listings)
+    // 3. GOG (paginated discount-sorted, zero-price giveaway check, & bestselling catalog deals;
+    //    never mix permanently free F2P listings into Deals)
     val gogOffers = mutableListOf<StoreOffer>()
     var gogLatestFetchMs = 0L
     var gogFailure: StoreFetchResult<*>? = null
@@ -380,7 +391,13 @@ class DealsRepository(
           gogCatalogCache[item.offer.storeItemId] = item
           if (seenGogIds.add(item.offer.storeItemId)) gogOffers += item.offer
         }
-        recordEvent(StoreId.GOG, "Catalog deals", true, "${gogDealsRes.data.size} deals")
+        recordEvent(
+          StoreId.GOG,
+          "Catalog deals",
+          gogOutcome.partialFailureReason == null,
+          gogOutcome.partialFailureReason
+            ?: "${gogDealsRes.data.size} deals across ${gogOutcome.pagesFetched} page(s)",
+        )
       }
       else -> {
         gogFailure = gogDealsRes
@@ -391,7 +408,14 @@ class DealsRepository(
     if (gogOffers.isNotEmpty()) {
       allOffers += gogOffers
       saveStoreSnapshot(StoreId.GOG, region, gogOffers, gogLatestFetchMs)
-      storeStatuses[StoreId.GOG] = StoreSyncStatus.Loaded(gogOffers.size, gogLatestFetchMs)
+      storeStatuses[StoreId.GOG] =
+        if (gogOutcome.partialFailureReason == null) {
+          StoreSyncStatus.Loaded(gogOffers.size, gogLatestFetchMs)
+        } else {
+          StoreSyncStatus.Partial(gogOffers.size, gogLatestFetchMs, gogOutcome.partialFailureReason)
+        }
+    } else if (gogDealsRes is StoreFetchResult.Success) {
+      storeStatuses[StoreId.GOG] = StoreSyncStatus.Loaded(0, gogLatestFetchMs)
     } else {
       val cachedGog = loadStoreSnapshot(StoreId.GOG, region)
       if (cachedGog != null) {
@@ -1040,7 +1064,11 @@ class DealsRepository(
   }
 
   private sealed interface CachedOrLive {
-    data class Live(val offers: List<StoreOffer>, val fetchedAtEpochMs: Long) : CachedOrLive
+    data class Live(
+      val offers: List<StoreOffer>,
+      val fetchedAtEpochMs: Long,
+      val partialReason: String? = null,
+    ) : CachedOrLive
 
     data class Stale(val offers: List<StoreOffer>, val fetchedAtEpochMs: Long, val reason: String) :
       CachedOrLive
@@ -1049,10 +1077,17 @@ class DealsRepository(
   }
 
   private suspend fun fetchSteamWithCache(region: StoreRegion): CachedOrLive {
-    return when (val res = steamDataSource.fetchFeaturedDeals(region)) {
+    val outcome = steamDataSource.fetchFeaturedDealsWithDiagnostics(region)
+    return when (val res = outcome.result) {
       is StoreFetchResult.Success -> {
-        saveStoreSnapshot(StoreId.STEAM, region, res.data, res.fetchedAtEpochMs)
-        CachedOrLive.Live(res.data, res.fetchedAtEpochMs)
+        if (res.data.isNotEmpty()) {
+          saveStoreSnapshot(StoreId.STEAM, region, res.data, res.fetchedAtEpochMs)
+        }
+        CachedOrLive.Live(
+          offers = res.data,
+          fetchedAtEpochMs = res.fetchedAtEpochMs,
+          partialReason = outcome.partialFailureReason,
+        )
       }
       else -> {
         val cached = loadStoreSnapshot(StoreId.STEAM, region)
