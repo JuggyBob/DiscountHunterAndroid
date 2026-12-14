@@ -80,7 +80,7 @@ export default function Gallery({ base }: Props) {
 
   return (
     <div className="gallery-shell">
-      <style>{".gallery-slide .phone{transition:border-color .3s, box-shadow .3s}.gallery-slide.active .phone{border-color:rgba(255,179,138,.65);box-shadow:0 0 0 2px rgba(255,143,92,.35),0 30px 70px -18px rgba(0,0,0,.85)}"}</style>
+      <style>{".gallery-slide .phone{transition:border-color .3s, box-shadow .3s}.gallery-slide.active .phone{border-color:rgba(205,174,240,.7);box-shadow:0 0 0 2px rgba(167,120,232,.4),0 30px 70px -18px rgba(0,0,0,.85)}"}</style>
       <div
         className="gallery-rail"
         ref={railRef}
