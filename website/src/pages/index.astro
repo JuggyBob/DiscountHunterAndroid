@@ -135,43 +135,15 @@ const repo = "https://github.com/JuggyBob/DiscountHunterAndroid";
         <p>Discount Hunter talks only to public storefront endpoints and the GitHub Releases API for updates. Your wishlist and settings never leave the device.</p>
       </div>
       <div class="themes-grid">
-        <div class="mock-app reveal" aria-hidden="true">
-          <div class="mock-app-head"><span class="mock-app-title">Today's deals</span><span class="mock-live"><i></i>Live prices</span></div>
-          <div class="mock-cal2">
-            <span class="mock-day">Mon<b>15</b></span>
-            <span class="mock-day">Tue<b>16</b><span class="dots"><i></i></span></span>
-            <span class="mock-day">Wed<b>17</b></span>
-            <span class="mock-day today">Today<b>18</b><span class="dots"><i></i><i></i></span></span>
-            <span class="mock-day">Fri<b>19</b><span class="dots"><i></i></span></span>
+                <div class="reveal" style="display:grid;place-items:center;align-content:start">
+          <div class="phone" style="width:min(300px,88%)">
+            <span class="side-btn power"></span>
+            <span class="side-btn vol"></span>
+            <span class="side-btn left"></span>
+            <div class="phone-screen"><img src={base + "screenshots/wishlist.webp"} alt="Discount Hunter wishlist showing a saved game stored on the device" loading="lazy" /></div>
           </div>
-          <div class="mock-chips"><span class="on">Steam</span><span>Epic</span><span>GOG</span><span class="free">Free Only</span></div>
-          <div class="mock-deal">
-            <div class="mock-thumb t1"><span>HADES<br />II</span></div>
-            <div class="mock-deal-main">
-              <div class="mock-deal-title">Hades II</div>
-              <div class="mock-deal-row"><span class="pill steam">Steam</span><span class="mock-price">Free</span><span class="mock-strike">$24.99</span></div>
-            </div>
-            <span class="mock-star on"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.6-5.1 4.4 1.5 6.6L12 16.9l-6.1 3.4 1.5-6.6-5.1-4.4 6.8-.6z"/></svg></span>
-          </div>
-          <div class="mock-deal">
-            <div class="mock-thumb t2"><span>STAR-<br />DEW</span></div>
-            <div class="mock-deal-main">
-              <div class="mock-deal-title">Stardew Valley</div>
-              <div class="mock-deal-row"><span class="pill gog">GOG</span><span class="mock-off">-50%</span><span class="mock-price">$7.49</span><span class="mock-strike">$14.99</span></div>
-            </div>
-            <span class="mock-star"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.6-5.1 4.4 1.5 6.6L12 16.9l-6.1 3.4 1.5-6.6-5.1-4.4 6.8-.6z"/></svg></span>
-          </div>
-          <div class="mock-deal">
-            <div class="mock-thumb t3"><span>BG<br />3</span></div>
-            <div class="mock-deal-main">
-              <div class="mock-deal-title">Baldur's Gate 3</div>
-              <div class="mock-deal-row"><span class="pill epic">Epic</span><span class="mock-price">$35.99</span><span class="mock-strike">$59.99</span></div>
-            </div>
-            <span class="mock-cta">View deal</span>
-          </div>
-          <div class="mock-app-foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/></svg><span>Free-game alerts on — even when the app is closed</span></div>
-        </div>
-        <div style="display:grid;gap:14px;align-content:start">
+          <p style="margin-top:16px;color:var(--muted);font-size:0.9rem;text-align:center">Saved games live in on-device storage — no account needed.</p>
+        </div><div style="display:grid;gap:14px;align-content:start">
           <article class="card reveal" style="padding:20px 22px">
             <h3>Public endpoints only</h3>
             <p>Steam, Epic and GOG storefront data is fetched directly over HTTPS. No server in the middle, nothing to sign up for.</p>

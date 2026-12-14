@@ -4,7 +4,7 @@
 @font-face {
   font-family: "AppSans";
   src: url("/DiscountHunterAndroid/fonts/AppSans.ttf") format("truetype");
-  font-weight: 400 800;
+  font-weight: 400;
   font-display: swap;
 }
 
@@ -164,7 +164,7 @@ main { position: relative; z-index: 1; }
 }
 .stat { flex: 1 1 0; min-width: 0; }
 .stat b { display: block; font-size: 1.55rem; font-weight: 850; letter-spacing: -0.02em; color: var(--text); }
-.stat span { font-size: 0.8rem; color: var(--faint); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.stat > span { font-size: 0.8rem; color: var(--faint); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 
 /* phones + tilt */
 .hero-phones { position: relative; height: 560px; perspective: 1200px; }
@@ -331,48 +331,6 @@ main { position: relative; z-index: 1; }
 .mock-day.today b { color: #401d05; }
 .mock-day .dots { display: flex; gap: 3px; justify-content: center; margin-top: 3px; }
 .mock-day .dots i { width: 5px; height: 5px; border-radius: 50%; background: #a678e8; display: block; }
-
-/* richer mini deals-app mock (privacy section) */
-.mock-app {
-  background: linear-gradient(180deg, #fffaf5, #fdf3ec); border: 1px solid var(--line-strong);
-  border-radius: 26px; padding: 22px; color: #241430;
-  box-shadow: 0 30px 70px -24px rgba(0,0,0,0.75), inset 0 1px 0 rgba(255,255,255,0.7);
-  display: flex; flex-direction: column; gap: 15px;
-}
-.mock-app-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.mock-app-title { font-weight: 850; font-size: 1.15rem; letter-spacing: -0.01em; }
-.mock-live { display: inline-flex; gap: 7px; align-items: center; font-size: 0.7rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #7a5aa8; background: #f1e4ff; border: 1px solid #dcc7fa; padding: 5px 11px; border-radius: 999px; white-space: nowrap; }
-.mock-live i { width: 7px; height: 7px; border-radius: 50%; background: #a678e8; box-shadow: 0 0 0 3px rgba(166,120,232,0.25); }
-.mock-cal2 { display: flex; gap: 8px; }
-.mock-cal2 .mock-day { flex: 1 1 0; width: auto; }
-.mock-chips { display: flex; gap: 8px; flex-wrap: wrap; }
-.mock-chips span { padding: 7px 13px; border-radius: 999px; border: 1px solid #e6d5e8; background: #fff; font-size: 0.82rem; font-weight: 750; color: #6f5b8a; }
-.mock-chips span.on { background: #a678e8; border-color: #a678e8; color: #fff; }
-.mock-chips span.free { background: #e9f9ef; border-color: #bfe8cf; color: #22734a; }
-.mock-deal { display: flex; gap: 14px; align-items: center; background: #fff; border: 1px solid #efe0f2; border-radius: 18px; padding: 12px; box-shadow: 0 8px 20px -12px rgba(80,40,120,0.25); }
-.mock-thumb { width: 62px; height: 62px; flex: none; border-radius: 14px; display: grid; place-items: center; color: #fff; font-weight: 900; font-size: 0.78rem; line-height: 1.15; text-align: center; letter-spacing: 0.03em; }
-.mock-thumb.t1 { background: linear-gradient(140deg, #7b4bc4, #c084fc 60%, #f0abfc); }
-.mock-thumb.t2 { background: linear-gradient(140deg, #0e7490, #2dd4bf); }
-.mock-thumb.t3 { background: linear-gradient(140deg, #9a3412, #f97316 60%, #fbbf24); }
-.mock-deal-main { flex: 1; min-width: 0; }
-.mock-deal-title { font-weight: 800; font-size: 0.98rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mock-deal-row { display: flex; gap: 8px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
-.pill { font-size: 0.72rem; font-weight: 800; padding: 3px 9px; border-radius: 999px; border: 1px solid; }
-.pill.steam { background: #e3efff; border-color: #bcd6ff; color: #1663c7; }
-.pill.epic { background: #fff1d6; border-color: #ffd58a; color: #92580a; }
-.pill.gog { background: #f1e4ff; border-color: #d8bdf7; color: #6d3bbd; }
-.mock-off { background: #ffe4ec; color: #b3124a; border: 1px solid #ffc2d4; font-size: 0.72rem; font-weight: 800; padding: 3px 8px; border-radius: 999px; }
-.mock-star { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; border: 1px solid #e6d5e8; color: #b394d6; background: #fdfaff; }
-.mock-star.on { color: #f59e0b; border-color: #fde3ae; background: #fff8e6; }
-.mock-star svg { width: 19px; height: 19px; }
-.mock-cta { flex: none; background: linear-gradient(135deg, #a678e8, #cdaef0); color: #24103f; font-weight: 800; font-size: 0.8rem; padding: 9px 13px; border-radius: 12px; }
-.mock-app-foot { display: flex; gap: 9px; align-items: center; color: #7a5aa8; font-size: 0.85rem; font-weight: 650; border-top: 1px solid #efe0f2; padding-top: 13px; }
-.mock-app-foot svg { width: 17px; height: 17px; flex: none; }
-@media (max-width: 560px) {
-  .mock-thumb { width: 52px; height: 52px; font-size: 0.68rem; }
-  .mock-deal { padding: 10px; gap: 11px; }
-  .mock-app { padding: 17px; }
-}
 
 /* download */
 .download-card {
