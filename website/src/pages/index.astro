@@ -135,20 +135,15 @@ const repo = "https://github.com/JuggyBob/DiscountHunterAndroid";
         <p>Discount Hunter talks only to public storefront endpoints and the GitHub Releases API for updates. Your wishlist and settings never leave the device.</p>
       </div>
       <div class="themes-grid">
-        <div class="mock-card reveal" aria-hidden="true">
-          <div class="mock-art">SOME GAME<br />COMPLETE EDITION</div>
-          <div class="mock-body">
-            <div class="mock-title">Some Game — Complete Edition</div>
-            <div class="mock-row"><span class="mock-pill">Steam</span><span class="mock-price">Free</span><span class="mock-strike">$59.99</span></div>
-            <div class="mock-cal">
-              <span class="mock-day">Wed<b>17</b><span class="dots"><i></i></span></span>
-              <span class="mock-day today">Today<b>18</b><span class="dots"><i></i><i></i></span></span>
-              <span class="mock-day">Fri<b>19</b></span>
-              <span class="mock-day">Sat<b>20</b><span class="dots"><i></i></span></span>
-            </div>
+                <div class="reveal" style="display:grid;place-items:center;align-content:start">
+          <div class="phone" style="width:min(300px,88%)">
+            <span class="side-btn power"></span>
+            <span class="side-btn vol"></span>
+            <span class="side-btn left"></span>
+            <div class="phone-screen"><img src={base + "screenshots/wishlist.webp"} alt="Discount Hunter wishlist showing a saved game stored on the device" loading="lazy" /></div>
           </div>
-        </div>
-        <div style="display:grid;gap:14px;align-content:start">
+          <p style="margin-top:16px;color:var(--muted);font-size:0.9rem;text-align:center">Saved games live in on-device storage — no account needed.</p>
+        </div><div style="display:grid;gap:14px;align-content:start">
           <article class="card reveal" style="padding:20px 22px">
             <h3>Public endpoints only</h3>
             <p>Steam, Epic and GOG storefront data is fetched directly over HTTPS. No server in the middle, nothing to sign up for.</p>

@@ -27,8 +27,8 @@ export default function HeroPhones({ base }: Props) {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
         const r = el.getBoundingClientRect();
-        const x = (e.clientX - r.left) / Math.max(r.width, 1) - 0.5;
-        const y = (e.clientY - r.top) / Math.max(r.height, 1) - 0.5;
+        const x = Math.max(-0.5, Math.min(0.5, (e.clientX - r.left) / Math.max(r.width, 1) - 0.5));
+        const y = Math.max(-0.5, Math.min(0.5, (e.clientY - r.top) / Math.max(r.height, 1) - 0.5));
         el.style.transform =
           "rotateY(" + (x * 7).toFixed(2) + "deg) rotateX(" + (-y * 6).toFixed(2) + "deg)";
       });
