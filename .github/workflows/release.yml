@@ -154,7 +154,7 @@ jobs:
             echo
             echo "### Verifying the build"
             echo
-            echo "\`ubuntu-latest\`, JDK 17, \`./gradlew testDebugUnitTest lintDebug assembleRelease\`."
+            echo "\`ubuntu-latest\`, JDK 21, \`./gradlew testDebugUnitTest lintDebug assembleRelease\`."
             echo "Every APK here was produced by that exact command, and its signature is verified"
             echo "before it is published."
             echo
