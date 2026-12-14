@@ -99,8 +99,11 @@ if (!hasReleaseSigning) {
       )
     }
   }
-  tasks.named("assembleRelease") { dependsOn(requireSigning) }
-  tasks.named("bundleRelease") { dependsOn(requireSigning) }
+  // configureEach (not tasks.named) so the guard also works in unsigned CI
+  // checkouts where variant tasks are not created at configuration time.
+  tasks.configureEach {
+    if (name == "assembleRelease" || name == "bundleRelease") dependsOn(requireSigning)
+  }
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
