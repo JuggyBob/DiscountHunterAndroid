@@ -36,7 +36,7 @@ allow your file manager to install apps; that is the only prompt Android shows.
 
 ## Verification
 
-Built with Gradle 9.3.1 (Temurin JDK 25 locally; CI uses JDK 17) against
+Built with Gradle 9.3.1 (Temurin JDK 25 locally; CI uses JDK 21) against
 platform android-36.1 / build-tools 36.0.0:
 
 ```
