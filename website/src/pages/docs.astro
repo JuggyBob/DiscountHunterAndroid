@@ -1,8 +1,8 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
+import { releaseApk, releaseUrl, releaseVersion } from "../data/release";
 
 const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + "/";
-const releaseApk = "https://github.com/JuggyBob/DiscountHunterAndroid/releases/download/v2.0.1/discount-hunter-2.0.1.apk";
 const repo = "https://github.com/JuggyBob/DiscountHunterAndroid";
 ---
 <BaseLayout
@@ -25,13 +25,13 @@ const repo = "https://github.com/JuggyBob/DiscountHunterAndroid";
     <article class="docs-body">
       <section id="install">
         <h2>Install &amp; update</h2>
-        <p>Download the signed APK from <a href={repo + "/releases/tag/v2.0.1"} target="_blank" rel="noopener">GitHub Releases</a> and open it. Android may ask you to allow your file manager to install apps — that is the only prompt. The app itself is also happy to check for updates on launch (Settings → About).</p>
+        <p>Download the signed APK from <a href={releaseUrl} target="_blank" rel="noopener">GitHub Releases</a> and open it. Android may ask you to allow your file manager to install apps — that is the only prompt. The app itself is also happy to check for updates on launch (Settings → About).</p>
         <ul>
-          <li><strong>Upgrading from 2.0.0:</strong> just install 2.0.1 over it. Same package id and signing key, so your wishlist and settings carry over.</li>
+          <li><strong>Upgrading from 2.0.0:</strong> just install {releaseVersion || "the latest release"} over it. Same package id and signing key, so your wishlist and settings carry over.</li>
           <li><strong>Coming from 1.x:</strong> 2.0 was a full rewrite with new storage, so 1.x wishlists did not migrate (that already happened at 2.0.0).</li>
           <li><strong>Installed a debug build?</strong> Debug builds are signed with a different key, so uninstall the debug build first, then install the release.</li>
         </ul>
-        <p><a class="btn btn-primary btn-sm" href={releaseApk}>Download 2.0.1 APK</a></p>
+        <p><a class="btn btn-primary btn-sm" href={releaseApk}>{releaseVersion ? `Download ${releaseVersion} APK` : "Download APK"}</a></p>
       </section>
 
       <section id="daily">

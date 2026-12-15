@@ -3,9 +3,9 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import HeroPhones from "../components/HeroPhones";
 import Gallery from "../components/Gallery";
 import Counter from "../components/Counter";
+import { releaseApk, releaseVersion } from "../data/release";
 
 const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : import.meta.env.BASE_URL + "/";
-const releaseApk = "https://github.com/JuggyBob/DiscountHunterAndroid/releases/download/v2.0.1/discount-hunter-2.0.1.apk";
 const repo = "https://github.com/JuggyBob/DiscountHunterAndroid";
 ---
 <BaseLayout
@@ -16,7 +16,7 @@ const repo = "https://github.com/JuggyBob/DiscountHunterAndroid";
   <section class="hero">
     <div class="wrap hero-grid">
       <div class="reveal">
-        <span class="eyebrow"><span class="dot"></span> Version 2.0.1 · Android 7.0+ · Kotlin</span>
+        <span class="eyebrow"><span class="dot"></span> Version {releaseVersion || "latest"} · Android 7.0+ · Kotlin</span>
         <h1>Every PC deal worth hunting. <span class="grad">One calm feed.</span></h1>
         <p class="hero-sub">
           Discount Hunter pulls Steam, Epic Games Store and GOG into a single feed with a
@@ -24,7 +24,7 @@ const repo = "https://github.com/JuggyBob/DiscountHunterAndroid";
           tracking games long after the sale ends. No accounts. No ads. No noise.
         </p>
         <div class="hero-ctas">
-          <a class="btn btn-primary" href={releaseApk}>Download 2.0.1</a>
+          <a class="btn btn-primary" href={releaseApk}>{releaseVersion ? `Download ${releaseVersion}` : "Download"}</a>
           <a class="btn btn-ghost" href={base + "docs/"}>Read the docs</a>
         </div>
         <p class="hero-note">Built in Kotlin · Free APK from GitHub Releases. Installs over 2.0.0 and keeps your wishlist.</p>
@@ -165,7 +165,7 @@ const repo = "https://github.com/JuggyBob/DiscountHunterAndroid";
     <div class="wrap">
       <div class="download-card reveal">
         <span class="kicker">Discount Hunter</span>
-        <h2>Get 2.0.1</h2>
+        <h2>Get {releaseVersion || "the latest release"}</h2>
         <p>Download the signed APK from GitHub Releases. It installs over 2.0.0 without uninstalling and keeps your wishlist and settings — same package, same signing key.</p>
         <div class="hero-ctas">
           <a class="btn btn-primary" href={releaseApk}>Download APK</a>
